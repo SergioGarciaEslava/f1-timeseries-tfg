@@ -142,11 +142,9 @@ class sesion:
         dy = tel["Y"].diff()
         angulo = np.arctan2(dy, dx)
         tel["Angle_change"] = angulo.diff().abs()
-        
-        tel = tel.ffill().fillna(
-            0
-        )
-        
+
+        tel = tel.ffill().fillna(0)
+
         return tel
 
     def _extraer_features_tsfel(self, tel):
