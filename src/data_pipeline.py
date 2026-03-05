@@ -71,7 +71,7 @@ class sesion:
         return self.session.weather_data
 
     def cargar_vueltas(self, piloto):
-        return self.session.laps.pick_driver(piloto)
+        return self.session.laps.pick_drivers(piloto)
 
     def cargar_telemetria(self, piloto):
         laps = self.cargar_vueltas(piloto)
@@ -183,7 +183,14 @@ class sesion:
         tel = tel.ffill().fillna(
             0
         )  # El ffillna es para rellenar los valores faltantes con el último valor válido, y el fillna(0) es para rellenar cualquier valor que siga siendo NaN después del ffillna con 0, lo que puede ocurrir al principio de la serie temporal
-        tel = tel[[c for c in tel.columns if c not in COLUMNAS_DESCARTADAS]]
+        
+        if "Rainfall" in tel.columns:
+            tel["Rainfall"] = tel["Rainfall"].astype(int)
+            
+        if "FreshTyre" in tel.columns:
+            tel["FreshTyre"] = tel["FreshTyre"].astype(int)
+        
+        tel = tel[[c for c in tel.columns if c not in COLUMNAS_DESCARTADAS]].copy()
 
         tel["LapUID"] = tel["Driver"] + tel["LapNumber"].astype(str)
 
