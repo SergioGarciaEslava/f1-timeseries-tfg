@@ -14,7 +14,7 @@ def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -
     """Extract clean lap telemetry for one driver in one session."""
     laps = session.laps.pick_drivers([driver])
     if laps.empty:
-        print(f"  - {driver}: no laps found")
+        print(f"  - {driver}: skipped (did not race this GP or no laps available)")
         return pd.DataFrame()
 
     clean_mask = laps.apply(
@@ -23,7 +23,7 @@ def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -
     )
     clean_laps = laps[clean_mask]
 
-    if config.USE_SMALL_SAMPLE:
+    if config.USE_SMALL_SAMPLE and config.MAX_LAPS_PER_DRIVER is not None:
         clean_laps = clean_laps.head(config.MAX_LAPS_PER_DRIVER)
 
     if clean_laps.empty:
@@ -72,6 +72,7 @@ def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -
 def run_extraction() -> None:
     """Run FastF1 extraction for configured seasons, races and drivers."""
     print_phase("PHASE 1 - EXTRACT DATA")
+    print(f"Extraction mode: {config.RUN_MODE}")
 
     ensure_directories(
         [
@@ -91,18 +92,25 @@ def run_extraction() -> None:
     total_laps = 0
 
     for year in config.YEARS:
-        for grand_prix in config.GRAND_PRIX:
+        try:
+            gp_list = config.GPS_BY_YEAR[year]
+            driver_list = config.DRIVERS_BY_YEAR[year]
+        except KeyError as error:
+            print(f"Year {year} skipped: missing key in config -> {error}")
+            continue
+
+        for grand_prix in gp_list:
             print(f"Loading session: {year} {grand_prix} ({config.SESSION_TYPE})")
             try:
                 session = fastf1.get_session(year, grand_prix, config.SESSION_TYPE)
                 session.load()
             except Exception as error:
-                print(f"Session skipped: {error}")
+                print(f"Session skipped: {year} {grand_prix} ({config.SESSION_TYPE}) -> {error}")
                 continue
 
             gp_file_tag = safe_name(grand_prix)
 
-            for driver in config.DRIVERS:
+            for driver in driver_list:
                 print(f"Extracting driver {driver}...")
                 driver_data = extract_driver_telemetry(session, year, grand_prix, driver)
 

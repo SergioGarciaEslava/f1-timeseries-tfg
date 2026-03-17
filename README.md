@@ -55,6 +55,8 @@ f1-timeseries-tfg/
 │   ├── data_pipeline.py
 │   ├── extract_data.py
 │   ├── build_dataset.py
+│   ├── build_base_dataset.py
+│   ├── build_final_dataset.py
 │   ├── feature_selection_tsfel.py
 │   ├── train_baseline.py
 │   ├── training.py
@@ -89,12 +91,19 @@ flowchart TD
   - Extrae telemetría a 1 Hz.
   - Guarda parquet en `data/raw/`.
 
-- `src/build_dataset.py`
+- `src/build_base_dataset.py`
+  - Fase 2 explícita.
   - Construye dataset base (`data/interim/base_dataset.parquet`) con:
     - target `y_delta_d_1s`,
     - features físicas,
     - rolling features.
+
+- `src/build_final_dataset.py`
+  - Fase 4 explícita.
   - Construye dataset final (`data/processed/final_dataset.parquet`) añadiendo TSFEL por vuelta.
+
+- `src/build_dataset.py`
+  - Módulo compartido con la lógica de `build_base_dataset` y `build_final_dataset`.
 
 - `src/feature_selection_tsfel.py`
   - Toma muestra controlada de vueltas.
@@ -152,9 +161,11 @@ Toda la configuración está en **`src/config.py`**.
 Parámetros importantes:
 
 - Datos FastF1:
-  - `YEARS`, `GRAND_PRIX`, `DRIVERS`, `SESSION_TYPE`
-- Modo muestra:
-  - `USE_SMALL_SAMPLE`, `MAX_LAPS_PER_DRIVER`
+  - `YEARS`, `GPS_BY_YEAR`, `DRIVERS_BY_YEAR`, `SESSION_TYPE`, `RUN_MODE`
+- Modo de ejecución manual:
+  - `RUN_MODE = "PRUEBA"` o `RUN_MODE = "COMPLETO"`
+  - En `PRUEBA`: pocos GPs por año, `USE_SMALL_SAMPLE=True`, `MAX_LAPS_PER_DRIVER` pequeño
+  - En `COMPLETO`: todos los GPs/pilotos, `USE_SMALL_SAMPLE=False`, `MAX_LAPS_PER_DRIVER=None`
 - Serie temporal:
   - `SAMPLE_RATE_HZ`, `TARGET_SECONDS`, `ROLLING_WINDOW_SECONDS`
 - TSFEL:
@@ -164,15 +175,63 @@ Parámetros importantes:
 - Fases del pipeline:
   - `RUN_EXTRACT_PHASE`, `RUN_BUILD_BASE_PHASE`, ...
 
+Ejemplo de configuración manual en `src/config.py`:
+
+```python
+YEARS = [2021, 2022, 2023, 2024, 2025]
+RUN_MODE = "PRUEBA"  # cambia a "COMPLETO" para dataset completo
+
+FULL_GPS_BY_YEAR = {
+    2021: [...],
+    2022: [...],
+    2023: [...],
+    2024: [...],
+    2025: [...],
+}
+
+TEST_GPS_BY_YEAR = {
+    2021: ["Bahrain", "Monaco", "Abu Dhabi"],
+    2022: ["Bahrain", "Monaco", "Abu Dhabi"],
+    2023: ["Bahrain", "Monaco", "Abu Dhabi"],
+    2024: ["Bahrain", "Monaco", "Abu Dhabi"],
+    2025: ["Australia", "Monaco", "Abu Dhabi"],
+}
+
+FULL_DRIVERS_BY_YEAR = {
+    2021: [...],
+    2022: [...],
+    2023: [...],
+    2024: [...],
+    2025: [...],
+}
+
+if RUN_MODE == "PRUEBA":
+    GPS_BY_YEAR = TEST_GPS_BY_YEAR
+    DRIVERS_BY_YEAR = FULL_DRIVERS_BY_YEAR
+    USE_SMALL_SAMPLE = True
+    MAX_LAPS_PER_DRIVER = 6
+elif RUN_MODE == "COMPLETO":
+    GPS_BY_YEAR = FULL_GPS_BY_YEAR
+    DRIVERS_BY_YEAR = FULL_DRIVERS_BY_YEAR
+    USE_SMALL_SAMPLE = False
+    MAX_LAPS_PER_DRIVER = None
+```
+
+`extract_data.py` recorre de forma directa:
+
+1. `for year in YEARS`
+2. `gp_list = GPS_BY_YEAR[year]`
+3. `driver_list = DRIVERS_BY_YEAR[year]`
+
 ## Ejecución paso a paso (recomendado)
 
 Usa el Python del entorno local:
 
 ```bash
 ./.venv/bin/python src/extract_data.py
-./.venv/bin/python src/build_dataset.py   # crea base y final
+./.venv/bin/python src/build_base_dataset.py
 ./.venv/bin/python src/feature_selection_tsfel.py
-./.venv/bin/python src/build_dataset.py   # rehacer final usando selected_tsfel_features.json
+./.venv/bin/python src/build_final_dataset.py
 ./.venv/bin/python src/train_baseline.py
 ./.venv/bin/python src/evaluate_models.py
 ```
@@ -186,15 +245,18 @@ Usa el Python del entorno local:
 ./.venv/bin/python main.py
 ```
 
-## Ejecución reducida para pruebas rápidas
+## Modo PRUEBA vs modo COMPLETO
 
-En `src/config.py`:
+En `src/config.py`, cambia solo:
 
-- `USE_SMALL_SAMPLE = True`
-- `MAX_LAPS_PER_DRIVER = 5` (o 10)
-- usa pocos `YEARS`, `GRAND_PRIX`, `DRIVERS`
+- `RUN_MODE = "PRUEBA"` para validar rápido.
+- `RUN_MODE = "COMPLETO"` para ejecutar todo.
 
-Así validas pipeline sin cargar demasiada RAM ni tardar mucho.
+Con eso se ajustan automáticamente:
+
+- `GPS_BY_YEAR` (subset de prueba o lista completa)
+- `USE_SMALL_SAMPLE`
+- `MAX_LAPS_PER_DRIVER`
 
 ## Variables principales del dataset
 

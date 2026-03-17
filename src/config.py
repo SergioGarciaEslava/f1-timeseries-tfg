@@ -23,9 +23,9 @@ EVALUATION_DIR = ARTIFACTS_DIR / "evaluation"
 # -----------------------------------------------------------------------------
 # Pipeline phases (set True/False in main.py or here)
 # -----------------------------------------------------------------------------
-RUN_EXTRACT_PHASE = True
-RUN_BUILD_BASE_PHASE = True
-RUN_TSFEL_SELECTION_PHASE = True
+RUN_EXTRACT_PHASE = False
+RUN_BUILD_BASE_PHASE = False
+RUN_TSFEL_SELECTION_PHASE = False
 RUN_BUILD_FINAL_PHASE = True
 RUN_TRAIN_PHASE = True
 RUN_EVALUATION_PHASE = True
@@ -33,14 +33,285 @@ RUN_EVALUATION_PHASE = True
 # -----------------------------------------------------------------------------
 # FastF1 extraction setup
 # -----------------------------------------------------------------------------
-YEARS = [2023]
-GRAND_PRIX = ["Silverstone"]
-DRIVERS = ["VER", "NOR"]
+YEARS = [2021, 2022, 2023, 2024, 2025]
+
+# Manual mode switch (no CLI):
+# - "PRUEBA": few GPs per year + small lap sample
+# - "COMPLETO": all configured GPs/drivers + full laps
+RUN_MODE = "PRUEBA"
+
+# Keep this list manual and editable. FastF1 race names are passed directly.
+FULL_GPS_BY_YEAR = {
+    2021: [
+        "Bahrain",
+        "Emilia Romagna",
+        "Portugal",
+        "Spain",
+        "Monaco",
+        "Azerbaijan",
+        "France",
+        "Styria",
+        "Austria",
+        "Great Britain",
+        "Hungary",
+        "Belgium",
+        "Netherlands",
+        "Italy",
+        "Russia",
+        "Turkey",
+        "United States",
+        "Mexico City",
+        "Sao Paulo",
+        "Qatar",
+        "Saudi Arabia",
+        "Abu Dhabi",
+    ],
+    2022: [
+        "Bahrain",
+        "Saudi Arabia",
+        "Australia",
+        "Emilia Romagna",
+        "Miami",
+        "Spain",
+        "Monaco",
+        "Azerbaijan",
+        "Canada",
+        "Great Britain",
+        "Austria",
+        "France",
+        "Hungary",
+        "Belgium",
+        "Netherlands",
+        "Italy",
+        "Singapore",
+        "Japan",
+        "United States",
+        "Mexico City",
+        "Sao Paulo",
+        "Abu Dhabi",
+    ],
+    2023: [
+        "Bahrain",
+        "Saudi Arabia",
+        "Australia",
+        "Azerbaijan",
+        "Miami",
+        "Monaco",
+        "Spain",
+        "Canada",
+        "Austria",
+        "Great Britain",
+        "Hungary",
+        "Belgium",
+        "Netherlands",
+        "Italy",
+        "Singapore",
+        "Japan",
+        "Qatar",
+        "United States",
+        "Mexico City",
+        "Sao Paulo",
+        "Las Vegas",
+        "Abu Dhabi",
+    ],
+    2024: [
+        "Bahrain",
+        "Saudi Arabia",
+        "Australia",
+        "Japan",
+        "China",
+        "Miami",
+        "Emilia Romagna",
+        "Monaco",
+        "Canada",
+        "Spain",
+        "Austria",
+        "Great Britain",
+        "Hungary",
+        "Belgium",
+        "Netherlands",
+        "Italy",
+        "Azerbaijan",
+        "Singapore",
+        "United States",
+        "Mexico City",
+        "Sao Paulo",
+        "Las Vegas",
+        "Qatar",
+        "Abu Dhabi",
+    ],
+    2025: [
+        "Australia",
+        "China",
+        "Japan",
+        "Bahrain",
+        "Saudi Arabia",
+        "Miami",
+        "Emilia Romagna",
+        "Monaco",
+        "Spain",
+        "Canada",
+        "Austria",
+        "Great Britain",
+        "Belgium",
+        "Hungary",
+        "Netherlands",
+        "Italy",
+        "Azerbaijan",
+        "Singapore",
+        "United States",
+        "Mexico City",
+        "Sao Paulo",
+        "Las Vegas",
+        "Qatar",
+        "Abu Dhabi",
+    ],
+}
+
+# Manual test subset (few GPs per year).
+TEST_GPS_BY_YEAR = {
+    2021: ["Bahrain", "Monaco", "Abu Dhabi"],
+    2022: ["Bahrain", "Monaco", "Abu Dhabi"],
+    2023: ["Bahrain", "Monaco", "Abu Dhabi"],
+    2024: ["Bahrain", "Monaco", "Abu Dhabi"],
+    2025: ["Australia", "Monaco", "Abu Dhabi"],
+}
+
+FULL_DRIVERS_BY_YEAR = {
+    2021: [
+        "HAM",
+        "BOT",
+        "VER",
+        "PER",
+        "RIC",
+        "NOR",
+        "VET",
+        "STR",
+        "ALO",
+        "OCO",
+        "LEC",
+        "SAI",
+        "GAS",
+        "TSU",
+        "RAI",
+        "GIO",
+        "MAZ",
+        "MSC",
+        "LAT",
+        "RUS",
+    ],
+    2022: [
+        "HAM",
+        "RUS",
+        "VER",
+        "PER",
+        "LEC",
+        "SAI",
+        "NOR",
+        "RIC",
+        "ALO",
+        "OCO",
+        "GAS",
+        "TSU",
+        "VET",
+        "STR",
+        "ALB",
+        "LAT",
+        "ZHO",
+        "BOT",
+        "MAG",
+        "MSC",
+    ],
+    2023: [
+        "VER",
+        "PER",
+        "HAM",
+        "ALO",
+        "LEC",
+        "NOR",
+        "SAI",
+        "RUS",
+        "PIA",
+        "STR",
+        "GAS",
+        "OCO",
+        "ALB",
+        "TSU",
+        "BOT",
+        "HUL",
+        "RIC",
+        "ZHO",
+        "MAG",
+        "LAW",
+        "SAR",
+        "DEV",
+    ],
+    2024: [
+        "VER",
+        "NOR",
+        "LEC",
+        "PIA",
+        "SAI",
+        "RUS",
+        "HAM",
+        "PER",
+        "ALO",
+        "GAS",
+        "HUL",
+        "TSU",
+        "STR",
+        "OCO",
+        "MAG",
+        "ALB",
+        "RIC",
+        "BEA",
+        "COL",
+        "ZHO",
+        "LAW",
+        "BOT",
+        "SAR",
+        "DOO",
+    ],
+    2025: [
+        "VER",
+        "NOR",
+        "PIA",
+        "RUS",
+        "LEC",
+        "HAM",
+        "ALO",
+        "STR",
+        "GAS",
+        "DOO",
+        "COL",
+        "OCO",
+        "BEA",
+        "BOR",
+        "HUL",
+        "ANT",
+        "HAD",
+        "LAW",
+        "TSU",
+        "ALB",
+        "SAI",
+    ],
+}
+
 SESSION_TYPE = "R"
 
-# Use a small subset when debugging the pipeline quickly.
-USE_SMALL_SAMPLE = True
-MAX_LAPS_PER_DRIVER = 12
+# Active extraction setup based on RUN_MODE.
+if RUN_MODE == "PRUEBA":
+    GPS_BY_YEAR = TEST_GPS_BY_YEAR
+    DRIVERS_BY_YEAR = FULL_DRIVERS_BY_YEAR
+    USE_SMALL_SAMPLE = True
+    MAX_LAPS_PER_DRIVER = 6
+elif RUN_MODE == "COMPLETO":
+    GPS_BY_YEAR = FULL_GPS_BY_YEAR
+    DRIVERS_BY_YEAR = FULL_DRIVERS_BY_YEAR
+    USE_SMALL_SAMPLE = False
+    MAX_LAPS_PER_DRIVER = None
+else:
+    raise ValueError("RUN_MODE must be 'PRUEBA' or 'COMPLETO'.")
 
 # Keep only laps with TrackStatus == "1" (green flag), no pit in/out and accurate lap.
 CLEAN_TRACK_STATUS = "1"

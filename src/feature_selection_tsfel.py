@@ -40,14 +40,19 @@ def build_tsfel_matrix(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Seri
     target_chunks: list[pd.Series] = []
 
     total_laps = sample_data["LapUID"].nunique()
-    for idx, (_, lap_data) in enumerate(sample_data.groupby("LapUID", sort=False), start=1):
+    for idx, (lap_uid, lap_data) in enumerate(sample_data.groupby("LapUID", sort=False), start=1):
         lap_data = lap_data.sort_values("SampleInLap")
 
-        tsfel_data = extract_tsfel_features_for_lap(
-            lap_data,
-            selected_features=None,
-            feature_config=tsfel_cfg,
-        )
+        try:
+            tsfel_data = extract_tsfel_features_for_lap(
+                lap_data,
+                selected_features=None,
+                feature_config=tsfel_cfg,
+            )
+        except Exception as error:
+            print(f"  Lap {lap_uid} skipped in phase 3 (TSFEL error: {error})")
+            continue
+
         if tsfel_data.empty:
             continue
 

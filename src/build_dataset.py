@@ -1,4 +1,4 @@
-"""Phase 2 and 4: build base dataset and final dataset with TSFEL features."""
+"""Shared dataset builders for phase 2 (base) and phase 4 (final)."""
 
 from __future__ import annotations
 
@@ -158,11 +158,16 @@ def build_final_dataset() -> pd.DataFrame:
     for idx, (lap_uid, lap_data) in enumerate(base_dataset.groupby("LapUID", sort=False), start=1):
         lap_data = lap_data.sort_values("SampleInLap").copy()
 
-        tsfel_data = extract_tsfel_features_for_lap(
-            lap_data,
-            selected_features=selected_features,
-            feature_config=tsfel_cfg,
-        )
+        try:
+            tsfel_data = extract_tsfel_features_for_lap(
+                lap_data,
+                selected_features=selected_features,
+                feature_config=tsfel_cfg,
+            )
+        except Exception as error:
+            print(f"  Lap {lap_uid} skipped in phase 4 (TSFEL error: {error})")
+            continue
+
         lap_with_tsfel = lap_data.join(tsfel_data, how="left")
         lap_with_tsfel = normalize_types_and_missing_values(lap_with_tsfel)
 
@@ -186,5 +191,9 @@ def build_final_dataset() -> pd.DataFrame:
 
 
 if __name__ == "__main__":
+    print("Running phase 2 + phase 4 from build_dataset.py")
+    print("For a clearer flow, you can also run:")
+    print("  - python src/build_base_dataset.py")
+    print("  - python src/build_final_dataset.py")
     build_base_dataset()
     build_final_dataset()

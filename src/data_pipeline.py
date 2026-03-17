@@ -136,7 +136,10 @@ def extract_tsfel_features_for_lap(
     if not input_cols:
         return pd.DataFrame(index=lap_data.index)
 
-    signal_frame = lap_data[input_cols].copy().ffill().fillna(0)
+    signal_frame = lap_data[input_cols].copy()
+    signal_frame = signal_frame.replace([np.inf, -np.inf], np.nan)
+    signal_frame = signal_frame.apply(pd.to_numeric, errors="coerce")
+    signal_frame = signal_frame.ffill().bfill().fillna(0.0)
 
     cfg = feature_config or tsfel.get_features_by_domain("statistical")
     overlap = 1 - (step / window)

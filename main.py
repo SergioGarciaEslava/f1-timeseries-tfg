@@ -14,9 +14,9 @@ def run_pipeline() -> None:
         run_extraction()
 
     if config.RUN_BUILD_BASE_PHASE:
-        from src.build_dataset import build_base_dataset
+        from src.build_base_dataset import run_build_base_phase
 
-        build_base_dataset()
+        run_build_base_phase()
 
     if config.RUN_TSFEL_SELECTION_PHASE:
         from src.feature_selection_tsfel import run_tsfel_feature_selection
@@ -24,9 +24,9 @@ def run_pipeline() -> None:
         run_tsfel_feature_selection()
 
     if config.RUN_BUILD_FINAL_PHASE:
-        from src.build_dataset import build_final_dataset
+        from src.build_final_dataset import run_build_final_phase
 
-        build_final_dataset()
+        run_build_final_phase()
 
     if config.RUN_TRAIN_PHASE:
         from src.train_baseline import run_training
