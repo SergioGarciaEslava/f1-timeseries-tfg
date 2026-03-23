@@ -21,7 +21,8 @@ Construir un pipeline reproducible que:
 2. construya un dataset temporal por muestras dentro de vuelta,
 3. incorpore features físicas + rolling + TSFEL,
 4. entrene modelos baseline defendibles,
-5. compare resultados de forma offline.
+5. compare resultados de forma offline,
+6. detecte anomalías puntuales con residual y cambios de régimen con ADWIN.
 
 ## Decisiones metodológicas (fijas)
 
@@ -60,7 +61,8 @@ f1-timeseries-tfg/
 │   ├── feature_selection_tsfel.py
 │   ├── train_baseline.py
 │   ├── training.py
-│   └── evaluate_models.py
+│   ├── evaluate_models.py
+│   └── detect_anomalies.py
 ├── data/
 │   ├── raw/
 │   ├── interim/
@@ -68,7 +70,8 @@ f1-timeseries-tfg/
 │   └── artifacts/
 │       ├── feature_selection/
 │       ├── models/
-│       └── evaluation/
+│       ├── evaluation/
+│       └── anomaly/
 └── cache/
 ```
 
@@ -81,6 +84,7 @@ flowchart TD
     C --> D[Phase 4: build_final_dataset]
     D --> E[Phase 5: train_baseline.py]
     E --> F[Phase 6: evaluate_models.py]
+    F --> G[Phase 7: detect_anomalies.py]
 ```
 
 ## Scripts y qué hace cada uno
@@ -122,6 +126,14 @@ flowchart TD
 - `src/evaluate_models.py`
   - Crea tablas y gráficos offline de comparación.
 
+- `src/detect_anomalies.py`
+  - Reutiliza un modelo supervisado ya entrenado.
+  - Calcula `anomaly_score = abs(y_true - y_hat)`.
+  - Define umbral con cuantíl de residuos en train.
+  - Marca anomalías puntuales en test.
+  - Usa ADWIN para detectar drift/cambios de régimen sobre la serie de scores.
+  - Guarda scores, umbrales, eventos de drift y tablas de resumen.
+
 - `main.py`
   - Orquestador simple sin CLI (activa/desactiva fases por flags en `src/config.py`).
 
@@ -154,6 +166,27 @@ flowchart TD
   - `data/artifacts/evaluation/real_vs_predicted.png`
   - `data/artifacts/evaluation/residuals_histogram.png`
 
+- Phase 7 (`detect_anomalies.py`)
+  - `data/artifacts/anomaly/anomaly_scores.parquet`
+  - `data/artifacts/anomaly/drift_events.json`
+  - `data/artifacts/anomaly/thresholds.json`
+  - `data/artifacts/anomaly/anomaly_summary.json`
+  - `data/artifacts/anomaly/top_anomalous_samples.parquet`
+  - `data/artifacts/anomaly/anomaly_by_lap.parquet`
+  - `data/artifacts/anomaly/anomaly_by_driver.parquet`
+  - `data/artifacts/anomaly/anomaly_by_gp.parquet`
+
+## Definición de anomalía en esta versión
+
+- **Anomalía puntual**: muestra con residual alto del modelo supervisado.
+  - `anomaly_score = abs(y_true - y_hat)`
+  - `is_anomaly = anomaly_score > threshold`
+- **Threshold**: se calcula en **train** con un cuantíl de residuos (por defecto `0.99`).
+- Al aplicar ese threshold en **test**, la tasa de anomalías observada puede no coincidir exactamente con el cuantíl configurado.
+- **ADWIN**: se usa solo para **drift/cambio de régimen** en la serie de `anomaly_score`.
+  - ADWIN **no** se usa como detector puntual de anomalías.
+  - El paquete **River** solo es necesario para detectores de drift (ADWIN/KSWIN/PageHinkley). La detección puntual por residual funciona sin River.
+
 ## Configuración simple
 
 Toda la configuración está en **`src/config.py`**.
@@ -172,6 +205,11 @@ Parámetros importantes:
   - `TSFEL_WINDOW_SECONDS`, `TSFEL_INPUT_COLUMNS`, umbrales de selección
 - Entrenamiento:
   - `TEST_LAP_RATIO`, hiperparámetros de árbol y bosque
+- Anomalías:
+  - `RUN_ANOMALY_PHASE`
+  - `ANOMALY_MODEL_NAME`, `ANOMALY_THRESHOLD_QUANTILE`
+  - `ANOMALY_USE_ADWIN`, `ADWIN_DELTA`, `ADWIN_CLOCK`
+  - `ANOMALY_USE_KSWIN`, `ANOMALY_USE_PAGEHINKLEY`, `ANOMALY_USE_HALFSPACETREES` (opcionales, desactivados)
 - Fases del pipeline:
   - `RUN_EXTRACT_PHASE`, `RUN_BUILD_BASE_PHASE`, ...
 
@@ -234,6 +272,7 @@ Usa el Python del entorno local:
 ./.venv/bin/python src/build_final_dataset.py
 ./.venv/bin/python src/train_baseline.py
 ./.venv/bin/python src/evaluate_models.py
+./.venv/bin/python src/detect_anomalies.py
 ```
 
 ## Ejecución orquestada (sin CLI)
@@ -257,6 +296,27 @@ Con eso se ajustan automáticamente:
 - `GPS_BY_YEAR` (subset de prueba o lista completa)
 - `USE_SMALL_SAMPLE`
 - `MAX_LAPS_PER_DRIVER`
+
+## Fase 7: ejecución y salida
+
+Flujo simple de `detect_anomalies.py`:
+
+1. Carga `data/processed/final_dataset.parquet`.
+2. Carga modelo desde `data/artifacts/models/` (`best` por métricas o nombre fijo).
+3. Reutiliza `data/artifacts/train_test_laps.json` (si no existe, crea split por `LapUID`).
+4. Predice en train/test y calcula residual absoluto.
+5. Obtiene umbral con cuantíl en train.
+6. Marca anomalías en test.
+7. Ordena temporalmente (`Year`, `GP`, `Driver`, `LapUID`, `SampleInLap`).
+8. Ejecuta ADWIN sobre `anomaly_score` para detectar drift.
+9. Guarda artefactos y resumen final.
+
+Resumen que imprime al finalizar:
+
+- `total_samples`
+- `total_anomalies`
+- `anomaly_rate`
+- `total_drift_events`
 
 ## Variables principales del dataset
 
@@ -287,10 +347,15 @@ Con eso se ajustan automáticamente:
 - No hay validación temporal avanzada por stint/carrera completa.
 - TSFEL puede tardar en datasets grandes.
 - No hay tuning extenso de hiperparámetros (fase baseline).
+- En esta versión no hay reentrenamiento automático tras drift.
+- No hay etiquetas reales de anomalía; el análisis es descriptivo (top muestras/vueltas/piloto/GP).
 
 ## Siguientes pasos
 
 1. Añadir validación cruzada por bloques de vueltas.
 2. Comparar rendimiento por circuito y piloto.
 3. Incorporar features de contexto de tráfico/safety car.
-4. Añadir modelo avanzado opcional (XGBoost o LightGBM) como ampliación.
+4. Añadir recalibración opcional de threshold en ventana reciente.
+5. Activar y comparar detectores opcionales: KSWIN y PageHinkley.
+6. Añadir baseline no supervisado opcional con HalfSpaceTrees.
+7. Evaluar benchmarks con etiquetas débiles de anomalía.

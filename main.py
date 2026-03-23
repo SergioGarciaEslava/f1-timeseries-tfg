@@ -38,6 +38,11 @@ def run_pipeline() -> None:
 
         run_evaluation()
 
+    if config.RUN_ANOMALY_PHASE:
+        from src.detect_anomalies import run_anomaly_detection
+
+        run_anomaly_detection()
+
 
 if __name__ == "__main__":
     run_pipeline()

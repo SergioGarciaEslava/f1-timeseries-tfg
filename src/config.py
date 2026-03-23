@@ -19,6 +19,7 @@ ARTIFACTS_DIR = DATA_DIR / "artifacts"
 FEATURE_SELECTION_DIR = ARTIFACTS_DIR / "feature_selection"
 MODELS_DIR = ARTIFACTS_DIR / "models"
 EVALUATION_DIR = ARTIFACTS_DIR / "evaluation"
+ANOMALY_DIR = ARTIFACTS_DIR / "anomaly"
 
 # -----------------------------------------------------------------------------
 # Pipeline phases (set True/False in main.py or here)
@@ -29,6 +30,7 @@ RUN_TSFEL_SELECTION_PHASE = False
 RUN_BUILD_FINAL_PHASE = True
 RUN_TRAIN_PHASE = True
 RUN_EVALUATION_PHASE = True
+RUN_ANOMALY_PHASE = True
 
 # -----------------------------------------------------------------------------
 # FastF1 extraction setup
@@ -350,3 +352,32 @@ RANDOM_FOREST_MAX_DEPTH = 18
 
 # Optional advanced model extension.
 TRAIN_EXTRA_MODEL = False
+
+# -----------------------------------------------------------------------------
+# Anomaly detection setup
+# -----------------------------------------------------------------------------
+ANOMALY_MODEL_NAME = "best"
+ANOMALY_SCORE_TYPE = "absolute_residual"
+
+ANOMALY_THRESHOLD_METHOD = "quantile"
+ANOMALY_THRESHOLD_QUANTILE = 0.99
+
+ANOMALY_USE_ADWIN = True
+ADWIN_DELTA = 0.002
+ADWIN_CLOCK = 32
+
+# Optional future extensions. Disabled by default.
+ANOMALY_USE_KSWIN = False
+KSWIN_ALPHA = 0.005
+KSWIN_WINDOW_SIZE = 100
+KSWIN_STAT_SIZE = 30
+
+ANOMALY_USE_PAGEHINKLEY = False
+PAGEHINKLEY_MIN_INSTANCES = 30
+PAGEHINKLEY_DELTA = 0.005
+PAGEHINKLEY_THRESHOLD = 50.0
+
+ANOMALY_USE_HALFSPACETREES = False
+
+ANOMALY_TIME_SORT_COLUMNS = ["Year", "GP", "Driver", "LapUID", "SampleInLap"]
+ANOMALY_TOP_N = 50
