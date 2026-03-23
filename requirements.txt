@@ -1,0 +1,10 @@
+fastf1
+matplotlib
+numpy
+pandas
+pyarrow
+scikit-learn
+seaborn
+tsfel
+xgboost
+joblib

@@ -1,53 +1,43 @@
-import os
-from src.data_pipeline import sesion
+"""Simple orchestrator for the F1 telemetry time-series pipeline.
+
+Edit phase flags in src/config.py and run this script.
+"""
+
+from src import config
 
 
-def obtener_datos():
-    ruta_cache = "/home/sergio/TFG/f1-timeseries-tfg/cache"
-    # Aseguramos que la carpeta de destino existe antes de guardar nada
-    os.makedirs(
-        "/home/sergio/TFG/f1-timeseries-tfg/data/processed/prueba1", exist_ok=True
-    )
+def run_pipeline() -> None:
+    """Execute selected phases in order."""
+    if config.RUN_EXTRACT_PHASE:
+        from src.extract_data import run_extraction
 
-    for año in [2023, 2024]:
-        for gp in ["Silverstone", "Monza", "Barcelona", "Monaco"]:
+        run_extraction()
 
-            print(f"\n{'='*40}")
-            print(f"Procesando Gran Premio: {gp} {año}")
-            print(f"{'='*40}")
+    if config.RUN_BUILD_BASE_PHASE:
+        from src.build_base_dataset import run_build_base_phase
 
-            # 1. Cargamos la sesión UNA SOLA VEZ por carrera (Ahorro masivo de tiempo)
-            sesion_f1 = sesion(año, gp, "R", ruta_cache)
-            try:
-                sesion_f1.cargar_sesion()
-                clima = sesion_f1.cargar_clima()
-            except Exception as e:
-                print(f"Error cargando la sesión general {gp} {año}: {e}")
-                continue  # Si falla la carrera entera, saltamos a la siguiente
+        run_build_base_phase()
 
-            # 2. Ahora sí, iteramos sobre los pilotos usando la sesión que ya está en memoria
-            for piloto in ["VER", "PER", "LEC", "SAI", "HAM", "RUS", "NOR", "ALO"]:
-                print(f" Extrayendo piloto: {piloto}...")
+    if config.RUN_TSFEL_SELECTION_PHASE:
+        from src.feature_selection_tsfel import run_tsfel_feature_selection
 
-                try:
-                    vueltas = sesion_f1.cargar_vueltas(piloto)
+        run_tsfel_feature_selection()
 
-                    # Control de seguridad: Si el piloto abandonó en la vuelta 0
-                    if len(vueltas) == 0:
-                        print(f"     Sin datos de vueltas para {piloto}. Saltando.")
-                        continue
+    if config.RUN_BUILD_FINAL_PHASE:
+        from src.build_final_dataset import run_build_final_phase
 
-                    # Procesamos y guardamos
-                    df_model = sesion_f1.procesar_vueltas(vueltas, clima, piloto)
+        run_build_final_phase()
 
-                    ruta_guardado = f"/home/sergio/TFG/f1-timeseries-tfg/data/processed/prueba1/{año}_{gp}_{piloto}.csv"
-                    df_model.to_csv(ruta_guardado, index=False)
-                    print(f"  Guardado con éxito.")
+    if config.RUN_TRAIN_PHASE:
+        from src.train_baseline import run_training
 
-                except Exception as e:
-                    # Si falla un piloto concreto, no se cae todo el programa, solo salta al siguiente
-                    print(f"     Error procesando a {piloto}: {e}")
+        run_training()
+
+    if config.RUN_EVALUATION_PHASE:
+        from src.evaluate_models import run_evaluation
+
+        run_evaluation()
 
 
 if __name__ == "__main__":
-    obtener_datos()
+    run_pipeline()
