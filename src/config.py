@@ -27,10 +27,11 @@ ANOMALY_DIR = ARTIFACTS_DIR / "anomaly"
 RUN_EXTRACT_PHASE = False
 RUN_BUILD_BASE_PHASE = False
 RUN_TSFEL_SELECTION_PHASE = False
-RUN_BUILD_FINAL_PHASE = True
-RUN_TRAIN_PHASE = True
-RUN_EVALUATION_PHASE = True
+RUN_BUILD_FINAL_PHASE = False
+RUN_TRAIN_PHASE = False
+RUN_EVALUATION_PHASE = False
 RUN_ANOMALY_PHASE = True
+RUN_INSPECT_ANOMALY_PHASE = True
 
 # -----------------------------------------------------------------------------
 # FastF1 extraction setup
@@ -381,3 +382,6 @@ ANOMALY_USE_HALFSPACETREES = False
 
 ANOMALY_TIME_SORT_COLUMNS = ["Year", "GP", "Driver", "LapUID", "SampleInLap"]
 ANOMALY_TOP_N = 50
+ANOMALY_PLOTS_TOP_LAPS = 10
+ANOMALY_PLOTS_OUTPUT_DIR = ANOMALY_DIR / "plots"
+ANOMALY_REFERENCE_MODE = "same_driver_same_gp"

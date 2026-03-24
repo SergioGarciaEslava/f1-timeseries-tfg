@@ -22,7 +22,8 @@ Construir un pipeline reproducible que:
 3. incorpore features físicas + rolling + TSFEL,
 4. entrene modelos baseline defendibles,
 5. compare resultados de forma offline,
-6. detecte anomalías puntuales con residual y cambios de régimen con ADWIN.
+6. detecte anomalías puntuales con residual y cambios de régimen con ADWIN,
+7. inspeccione visualmente vueltas anómalas frente a una vuelta de referencia.
 
 ## Decisiones metodológicas (fijas)
 
@@ -62,7 +63,8 @@ f1-timeseries-tfg/
 │   ├── train_baseline.py
 │   ├── training.py
 │   ├── evaluate_models.py
-│   └── detect_anomalies.py
+│   ├── detect_anomalies.py
+│   └── inspect_anomalies.py
 ├── data/
 │   ├── raw/
 │   ├── interim/
@@ -85,6 +87,7 @@ flowchart TD
     D --> E[Phase 5: train_baseline.py]
     E --> F[Phase 6: evaluate_models.py]
     F --> G[Phase 7: detect_anomalies.py]
+    G --> H[Phase 8: inspect_anomalies.py]
 ```
 
 ## Scripts y qué hace cada uno
@@ -134,6 +137,15 @@ flowchart TD
   - Usa ADWIN para detectar drift/cambios de régimen sobre la serie de scores.
   - Guarda scores, umbrales, eventos de drift y tablas de resumen.
 
+- `src/inspect_anomalies.py`
+  - Carga `final_dataset.parquet`, `anomaly_scores.parquet` y `anomaly_by_lap.parquet`.
+  - Selecciona las vueltas más anómalas.
+  - Busca una vuelta de referencia simple:
+    - mismo `Driver` y mismo `GP`,
+    - si no existe, mismo `Driver` y mismo `Year`.
+  - Alinea ambas por `Distance`.
+  - Guarda figuras comparativas offline y un CSV resumen de referencias usadas.
+
 - `main.py`
   - Orquestador simple sin CLI (activa/desactiva fases por flags en `src/config.py`).
 
@@ -176,6 +188,12 @@ flowchart TD
   - `data/artifacts/anomaly/anomaly_by_driver.parquet`
   - `data/artifacts/anomaly/anomaly_by_gp.parquet`
 
+- Phase 8 (`inspect_anomalies.py`)
+  - `data/artifacts/anomaly/plots/*_comparison.png`
+  - `data/artifacts/anomaly/plots/*_delta.png`
+  - `data/artifacts/anomaly/plots/*_track.png` (si existen `X` e `Y`)
+  - `data/artifacts/anomaly/inspected_anomalies_summary.csv`
+
 ## Definición de anomalía en esta versión
 
 - **Anomalía puntual**: muestra con residual alto del modelo supervisado.
@@ -207,8 +225,10 @@ Parámetros importantes:
   - `TEST_LAP_RATIO`, hiperparámetros de árbol y bosque
 - Anomalías:
   - `RUN_ANOMALY_PHASE`
+  - `RUN_INSPECT_ANOMALY_PHASE`
   - `ANOMALY_MODEL_NAME`, `ANOMALY_THRESHOLD_QUANTILE`
   - `ANOMALY_USE_ADWIN`, `ADWIN_DELTA`, `ADWIN_CLOCK`
+  - `ANOMALY_PLOTS_TOP_LAPS`, `ANOMALY_PLOTS_OUTPUT_DIR`, `ANOMALY_REFERENCE_MODE`
   - `ANOMALY_USE_KSWIN`, `ANOMALY_USE_PAGEHINKLEY`, `ANOMALY_USE_HALFSPACETREES` (opcionales, desactivados)
 - Fases del pipeline:
   - `RUN_EXTRACT_PHASE`, `RUN_BUILD_BASE_PHASE`, ...
@@ -273,6 +293,7 @@ Usa el Python del entorno local:
 ./.venv/bin/python src/train_baseline.py
 ./.venv/bin/python src/evaluate_models.py
 ./.venv/bin/python src/detect_anomalies.py
+./.venv/bin/python src/inspect_anomalies.py
 ```
 
 ## Ejecución orquestada (sin CLI)
@@ -318,6 +339,36 @@ Resumen que imprime al finalizar:
 - `anomaly_rate`
 - `total_drift_events`
 
+## Fase 8: inspección visual de anomalías
+
+`inspect_anomalies.py` añade una fase offline y simple para interpretar vueltas anómalas sin web, sin CLI y sin tocar el pipeline principal.
+
+Entradas:
+
+- `data/processed/final_dataset.parquet`
+- `data/artifacts/anomaly/anomaly_scores.parquet`
+- `data/artifacts/anomaly/anomaly_by_lap.parquet`
+
+Lógica de referencia:
+
+- busca primero una vuelta del mismo `Driver` y mismo `GP`,
+- excluye la propia vuelta,
+- ordena por `mean_anomaly_score` ascendente,
+- si no existe, hace fallback a mismo `Driver` y mismo `Year`.
+
+Salidas:
+
+- figura principal por vuelta con `Speed`, `Throttle`, `Brake`, `RPM` y `anomaly_score`,
+- figura de diferencias con `speed_delta`, `throttle_delta` y `brake_delta`,
+- mapa del circuito coloreado por `anomaly_score` si existen `X` e `Y`,
+- tabla `data/artifacts/anomaly/inspected_anomalies_summary.csv` con la referencia usada.
+
+Cómo interpretar una vuelta anómala frente a su referencia:
+
+- si `anomaly_score` sube en una zona concreta del trazado, el residual del modelo crece ahí;
+- si además aparece un `speed_delta`, `throttle_delta` o `brake_delta` marcado en la misma distancia, esa zona es defendible como explicación visual de la anomalía;
+- la comparación contra una vuelta del mismo piloto y GP reduce el ruido por estilo de conducción y por características del circuito.
+
 ## Variables principales del dataset
 
 - Identificación:
@@ -349,6 +400,7 @@ Resumen que imprime al finalizar:
 - No hay tuning extenso de hiperparámetros (fase baseline).
 - En esta versión no hay reentrenamiento automático tras drift.
 - No hay etiquetas reales de anomalía; el análisis es descriptivo (top muestras/vueltas/piloto/GP).
+- La inspección visual depende de que exista una vuelta de referencia razonable para ese piloto.
 
 ## Siguientes pasos
 
