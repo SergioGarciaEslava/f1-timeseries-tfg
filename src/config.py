@@ -28,10 +28,10 @@ RUN_EXTRACT_PHASE = False
 RUN_BUILD_BASE_PHASE = False
 RUN_TSFEL_SELECTION_PHASE = False
 RUN_BUILD_FINAL_PHASE = False
-RUN_TRAIN_PHASE = False
-RUN_EVALUATION_PHASE = False
-RUN_ANOMALY_PHASE = True
-RUN_INSPECT_ANOMALY_PHASE = True
+RUN_TRAIN_PHASE = True
+RUN_EVALUATION_PHASE = True
+RUN_ANOMALY_PHASE = False
+RUN_INSPECT_ANOMALY_PHASE = False
 
 # -----------------------------------------------------------------------------
 # FastF1 extraction setup
@@ -41,7 +41,7 @@ YEARS = [2021, 2022, 2023, 2024, 2025]
 # Manual mode switch (no CLI):
 # - "PRUEBA": few GPs per year + small lap sample
 # - "COMPLETO": all configured GPs/drivers + full laps
-RUN_MODE = "PRUEBA"
+RUN_MODE = "COMPLETO"
 
 # Keep this list manual and editable. FastF1 race names are passed directly.
 FULL_GPS_BY_YEAR = {
@@ -345,6 +345,17 @@ TSFEL_MIN_MUTUAL_INFO = 0.0001
 TARGET_COLUMN = "y_delta_d_1s"
 TEST_LAP_RATIO = 0.20
 RANDOM_STATE = 42
+
+# Optional training-only filters on the existing final dataset.
+# They do not rebuild the pipeline; they only limit what train_baseline.py reads.
+TRAIN_YEARS = [2021, 2022, 2023]
+TRAIN_TSFEL_MAX_FEATURES = 30
+
+# Optional RAM guards for local training on large datasets.
+TRAIN_MAX_ROWS = 300_000
+TEST_MAX_ROWS = 100_000
+RANDOM_FOREST_MAX_SAMPLES = 100_000
+RANDOM_FOREST_N_JOBS = 1
 
 LINEAR_REGRESSION_USE_SCALING = True
 DECISION_TREE_MAX_DEPTH = 12

@@ -120,6 +120,42 @@ def add_rolling_features(
     return data
 
 
+def _filter_tsfel_config_to_selected_features(
+    config_by_domain: dict,
+    selected_features: list[str] | None,
+) -> dict:
+    """Keep only TSFEL feature definitions that are needed by the selected columns."""
+    if selected_features is None:
+        return config_by_domain
+
+    statistical_cfg = config_by_domain.get("statistical")
+    if not statistical_cfg:
+        return config_by_domain
+
+    required_feature_names: set[str] = set()
+
+    for column_name in selected_features:
+        if "_" not in column_name:
+            continue
+        feature_suffix = column_name.split("_", 1)[1]
+
+        for feature_name in statistical_cfg:
+            if feature_suffix == feature_name or feature_suffix.startswith(f"{feature_name}_"):
+                required_feature_names.add(feature_name)
+                break
+
+    if not required_feature_names:
+        return config_by_domain
+
+    return {
+        "statistical": {
+            feature_name: feature_settings
+            for feature_name, feature_settings in statistical_cfg.items()
+            if feature_name in required_feature_names
+        }
+    }
+
+
 def extract_tsfel_features_for_lap(
     lap_data: pd.DataFrame,
     selected_features: list[str] | None = None,
@@ -142,6 +178,7 @@ def extract_tsfel_features_for_lap(
     signal_frame = signal_frame.ffill().bfill().fillna(0.0)
 
     cfg = feature_config or tsfel.get_features_by_domain("statistical")
+    cfg = _filter_tsfel_config_to_selected_features(cfg, selected_features)
     overlap = 1 - (step / window)
 
     with warnings.catch_warnings():

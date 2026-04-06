@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import gc
 import json
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import tsfel
 
 from src import config
@@ -14,12 +17,124 @@ from src.data_pipeline import (
     add_target_column,
     extract_tsfel_features_for_lap,
 )
-from src.utils import list_parquet_files, print_phase
+from src.utils import ensure_directories, list_parquet_files, print_phase
 
 
 BASE_DATASET_FILE = config.INTERIM_DATA_DIR / "base_dataset.parquet"
 FINAL_DATASET_FILE = config.PROCESSED_DATA_DIR / "final_dataset.parquet"
 SELECTED_TSFEL_FILE = config.FEATURE_SELECTION_DIR / "selected_tsfel_features.json"
+PARQUET_READ_BATCH_ROWS = 50_000
+PARQUET_WRITE_BATCH_ROWS = 25_000
+GC_INTERVAL_LAPS = 200
+
+
+class _ParquetChunkWriter:
+    """Write parquet data incrementally to avoid holding full datasets in memory."""
+
+    def __init__(self, output_file, target_rows: int = PARQUET_WRITE_BATCH_ROWS):
+        self.output_file = output_file
+        self.temp_file = output_file.with_name(f"{output_file.stem}.tmp{output_file.suffix}")
+        self.writer: pq.ParquetWriter | None = None
+        self.rows_written = 0
+        self.target_rows = target_rows
+        self.pending_chunks: list[pd.DataFrame] = []
+        self.pending_rows = 0
+
+    def _flush_pending(self) -> None:
+        """Write buffered rows as one parquet row group."""
+        if not self.pending_chunks:
+            return
+
+        ensure_directories([self.output_file.parent])
+        if len(self.pending_chunks) == 1:
+            combined = self.pending_chunks[0]
+        else:
+            combined = pd.concat(self.pending_chunks, ignore_index=True)
+
+        table = pa.Table.from_pandas(combined, preserve_index=False)
+
+        if self.writer is None:
+            if self.temp_file.exists():
+                self.temp_file.unlink()
+            self.writer = pq.ParquetWriter(self.temp_file, table.schema)
+
+        self.writer.write_table(table)
+        self.rows_written += len(combined)
+        self.pending_chunks = []
+        self.pending_rows = 0
+
+    def write(self, data: pd.DataFrame) -> None:
+        """Append one chunk to the parquet output."""
+        if data.empty:
+            return
+
+        self.pending_chunks.append(data)
+        self.pending_rows += len(data)
+
+        if self.pending_rows >= self.target_rows:
+            self._flush_pending()
+
+    def finalize(self) -> bool:
+        """Close the writer and atomically replace the target parquet."""
+        self._flush_pending()
+
+        if self.writer is None:
+            if self.temp_file.exists():
+                self.temp_file.unlink()
+            return False
+
+        self.writer.close()
+        self.temp_file.replace(self.output_file)
+        self.writer = None
+        return True
+
+    def discard(self) -> None:
+        """Remove partially written parquet output after an error."""
+        self.pending_chunks = []
+        self.pending_rows = 0
+        if self.writer is not None:
+            self.writer.close()
+            self.writer = None
+        if self.temp_file.exists():
+            self.temp_file.unlink()
+
+
+def _combine_lap_parts(lap_parts: list[pd.DataFrame]) -> pd.DataFrame:
+    """Merge partial lap chunks from parquet batches into one DataFrame."""
+    if len(lap_parts) == 1:
+        return lap_parts[0].reset_index(drop=True)
+    return pd.concat(lap_parts, ignore_index=True)
+
+
+def _iter_laps_from_parquet(parquet_file):
+    """Yield one full lap at a time from a parquet file using streaming reads."""
+    parquet = pq.ParquetFile(parquet_file)
+    current_lap_uid = None
+    current_lap_parts: list[pd.DataFrame] = []
+
+    for batch in parquet.iter_batches(batch_size=PARQUET_READ_BATCH_ROWS):
+        batch_data = batch.to_pandas()
+        if batch_data.empty:
+            continue
+
+        for lap_uid, lap_data in batch_data.groupby("LapUID", sort=False):
+            if current_lap_uid is None:
+                current_lap_uid = lap_uid
+                current_lap_parts = [lap_data.copy()]
+                continue
+
+            if lap_uid == current_lap_uid:
+                current_lap_parts.append(lap_data.copy())
+                continue
+
+            yield current_lap_uid, _combine_lap_parts(current_lap_parts)
+            current_lap_uid = lap_uid
+            current_lap_parts = [lap_data.copy()]
+
+        del batch_data
+
+    if current_lap_uid is not None:
+        yield current_lap_uid, _combine_lap_parts(current_lap_parts)
 
 
 def _to_binary(value) -> int:
@@ -85,41 +200,52 @@ def build_base_lap_data(lap_data: pd.DataFrame) -> pd.DataFrame:
     return lap_data
 
 
-def build_base_dataset() -> pd.DataFrame:
-    """Build base dataset from extracted raw parquet files."""
+def build_base_dataset():
+    """Build the base dataset and save it incrementally to parquet."""
     print_phase("PHASE 2 - BUILD BASE DATASET")
 
     raw_files = list_parquet_files(config.RAW_DATA_DIR)
     if not raw_files:
         print(f"No raw parquet files found in {config.RAW_DATA_DIR}")
-        return pd.DataFrame()
+        return None
 
-    all_chunks: list[pd.DataFrame] = []
+    writer = _ParquetChunkWriter(BASE_DATASET_FILE)
+    processed_laps = 0
 
-    for raw_file in raw_files:
-        print(f"Processing raw file: {raw_file.name}")
-        raw_data = pd.read_parquet(raw_file)
+    try:
+        for raw_file in raw_files:
+            print(f"Processing raw file: {raw_file.name}")
+            raw_data = pd.read_parquet(raw_file)
 
-        for lap_uid, lap_data in raw_data.groupby("LapUID", sort=False):
-            if lap_data.empty:
-                continue
-            try:
-                processed_lap = build_base_lap_data(lap_data)
-                all_chunks.append(processed_lap)
-            except Exception as error:
-                print(f"  Lap {lap_uid} skipped ({error})")
+            for lap_uid, lap_data in raw_data.groupby("LapUID", sort=False):
+                if lap_data.empty:
+                    continue
+                try:
+                    processed_lap = build_base_lap_data(lap_data)
+                    if processed_lap.empty:
+                        continue
+                    writer.write(processed_lap)
+                    processed_laps += 1
+                    del processed_lap
+                except Exception as error:
+                    print(f"  Lap {lap_uid} skipped ({error})")
 
-    if not all_chunks:
-        print("No laps were processed.")
-        return pd.DataFrame()
+            del raw_data
+            if processed_laps % GC_INTERVAL_LAPS == 0:
+                gc.collect()
 
-    base_dataset = pd.concat(all_chunks, ignore_index=True)
-    base_dataset.to_parquet(BASE_DATASET_FILE, index=False)
+        if processed_laps == 0 or not writer.finalize():
+            print("No laps were processed.")
+            return None
+
+    except Exception:
+        writer.discard()
+        raise
 
     print(f"Saved base dataset: {BASE_DATASET_FILE}")
-    print(f"Rows: {len(base_dataset):,} | Laps: {base_dataset['LapUID'].nunique()}")
+    print(f"Rows: {writer.rows_written:,} | Laps: {processed_laps:,}")
 
-    return base_dataset
+    return BASE_DATASET_FILE
 
 
 def load_selected_tsfel_features() -> list[str] | None:
@@ -138,56 +264,64 @@ def load_selected_tsfel_features() -> list[str] | None:
     return selected_features
 
 
-def build_final_dataset() -> pd.DataFrame:
-    """Build final dataset by adding TSFEL features to the base dataset."""
+def build_final_dataset():
+    """Build the final dataset and save it incrementally to parquet."""
     print_phase("PHASE 4 - BUILD FINAL DATASET")
 
     if not BASE_DATASET_FILE.exists():
         print(f"Base dataset not found: {BASE_DATASET_FILE}")
-        return pd.DataFrame()
+        return None
 
-    base_dataset = pd.read_parquet(BASE_DATASET_FILE)
     selected_features = load_selected_tsfel_features()
 
     tsfel_cfg = tsfel.get_features_by_domain("statistical")
-    final_chunks: list[pd.DataFrame] = []
+    writer = _ParquetChunkWriter(FINAL_DATASET_FILE)
+    print("Adding TSFEL features lap by lap...")
 
-    total_laps = base_dataset["LapUID"].nunique()
-    print(f"Adding TSFEL features to {total_laps} laps...")
+    processed_laps = 0
+    column_count = 0
 
-    for idx, (lap_uid, lap_data) in enumerate(base_dataset.groupby("LapUID", sort=False), start=1):
-        lap_data = lap_data.sort_values("SampleInLap").copy()
+    try:
+        for idx, (lap_uid, lap_data) in enumerate(_iter_laps_from_parquet(BASE_DATASET_FILE), start=1):
+            lap_data = lap_data.sort_values("SampleInLap").copy()
 
-        try:
-            tsfel_data = extract_tsfel_features_for_lap(
-                lap_data,
-                selected_features=selected_features,
-                feature_config=tsfel_cfg,
-            )
-        except Exception as error:
-            print(f"  Lap {lap_uid} skipped in phase 4 (TSFEL error: {error})")
-            continue
+            try:
+                tsfel_data = extract_tsfel_features_for_lap(
+                    lap_data,
+                    selected_features=selected_features,
+                    feature_config=tsfel_cfg,
+                )
+            except Exception as error:
+                print(f"  Lap {lap_uid} skipped in phase 4 (TSFEL error: {error})")
+                continue
 
-        lap_with_tsfel = lap_data.join(tsfel_data, how="left")
-        lap_with_tsfel = normalize_types_and_missing_values(lap_with_tsfel)
+            lap_with_tsfel = lap_data.join(tsfel_data, how="left")
+            lap_with_tsfel = normalize_types_and_missing_values(lap_with_tsfel)
 
-        final_chunks.append(lap_with_tsfel)
+            writer.write(lap_with_tsfel)
+            processed_laps += 1
+            column_count = len(lap_with_tsfel.columns)
+            del tsfel_data
+            del lap_with_tsfel
+            del lap_data
 
-        if idx % 20 == 0 or idx == total_laps:
-            print(f"  Processed laps: {idx}/{total_laps}")
+            if idx % 20 == 0:
+                print(f"  Processed laps: {idx}")
+            if idx % GC_INTERVAL_LAPS == 0:
+                gc.collect()
 
-    if not final_chunks:
-        print("No laps available to build final dataset.")
-        return pd.DataFrame()
+        if processed_laps == 0 or not writer.finalize():
+            print("No laps available to build final dataset.")
+            return None
 
-    final_dataset = pd.concat(final_chunks, ignore_index=True)
-    final_dataset = normalize_types_and_missing_values(final_dataset)
-    final_dataset.to_parquet(FINAL_DATASET_FILE, index=False)
+    except Exception:
+        writer.discard()
+        raise
 
     print(f"Saved final dataset: {FINAL_DATASET_FILE}")
-    print(f"Rows: {len(final_dataset):,} | Columns: {len(final_dataset.columns)}")
+    print(f"Rows: {writer.rows_written:,} | Columns: {column_count}")
 
-    return final_dataset
+    return FINAL_DATASET_FILE
 
 
 if __name__ == "__main__":

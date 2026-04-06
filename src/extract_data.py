@@ -10,6 +10,59 @@ from src.data_pipeline import TELEMETRY_COLUMNS, is_clean_lap, merge_weather_int
 from src.utils import build_lap_uid, ensure_directories, print_phase, safe_name
 
 
+def _build_resample_rule(sample_rate_hz: int) -> str:
+    """Convert a sample rate in Hz into a pandas-compatible resample rule."""
+    milliseconds = int(round(1000 / sample_rate_hz))
+    return f"{milliseconds}ms"
+
+
+def extract_lap_telemetry(lap) -> pd.DataFrame:
+    """Extract one lap at fixed frequency without FastF1 merge dtype warnings."""
+    rule = _build_resample_rule(config.SAMPLE_RATE_HZ)
+
+    car_data = lap.get_car_data(interpolate_edges=True).add_distance()
+    pos_data = lap.get_pos_data(interpolate_edges=True)
+
+    car_data = car_data.resample_channels(rule=rule)
+    pos_data = pos_data.resample_channels(rule=rule)
+
+    pos_columns = [column for column in ["Date", "X", "Y"] if column in pos_data.columns]
+    telemetry = car_data.merge(pos_data[pos_columns], on="Date", how="left")
+    telemetry = telemetry.sort_values("Date", kind="mergesort").reset_index(drop=True)
+
+    if "X" in telemetry.columns:
+        telemetry["X"] = pd.to_numeric(telemetry["X"], errors="coerce").interpolate(limit_direction="both")
+    if "Y" in telemetry.columns:
+        telemetry["Y"] = pd.to_numeric(telemetry["Y"], errors="coerce").interpolate(limit_direction="both")
+
+    if "Brake" in telemetry.columns:
+        telemetry["Brake"] = (
+            pd.to_numeric(telemetry["Brake"], errors="coerce")
+            .ffill()
+            .bfill()
+            .fillna(0)
+            .astype("int8")
+        )
+    if "DRS" in telemetry.columns:
+        telemetry["DRS"] = (
+            pd.to_numeric(telemetry["DRS"], errors="coerce")
+            .ffill()
+            .bfill()
+            .fillna(0)
+            .astype("int16")
+        )
+    if "nGear" in telemetry.columns:
+        telemetry["nGear"] = (
+            pd.to_numeric(telemetry["nGear"], errors="coerce")
+            .ffill()
+            .bfill()
+            .fillna(0)
+            .astype("int8")
+        )
+
+    return telemetry
+
+
 def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -> pd.DataFrame:
     """Extract clean lap telemetry for one driver in one session."""
     laps = session.laps.pick_drivers([driver])
@@ -35,7 +88,7 @@ def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -
 
     for _, lap in clean_laps.iterlaps():
         try:
-            telemetry = lap.get_telemetry(frequency=config.SAMPLE_RATE_HZ).add_distance()
+            telemetry = extract_lap_telemetry(lap)
         except Exception as error:
             print(f"    Lap {lap['LapNumber']} skipped ({error})")
             continue
