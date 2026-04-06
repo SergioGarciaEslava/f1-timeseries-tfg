@@ -19,6 +19,7 @@ ARTIFACTS_DIR = DATA_DIR / "artifacts"
 FEATURE_SELECTION_DIR = ARTIFACTS_DIR / "feature_selection"
 MODELS_DIR = ARTIFACTS_DIR / "models"
 EVALUATION_DIR = ARTIFACTS_DIR / "evaluation"
+ANOMALY_DIR = ARTIFACTS_DIR / "anomaly"
 
 # -----------------------------------------------------------------------------
 # Pipeline phases (set True/False in main.py or here)
@@ -26,9 +27,11 @@ EVALUATION_DIR = ARTIFACTS_DIR / "evaluation"
 RUN_EXTRACT_PHASE = False
 RUN_BUILD_BASE_PHASE = False
 RUN_TSFEL_SELECTION_PHASE = False
-RUN_BUILD_FINAL_PHASE = True
+RUN_BUILD_FINAL_PHASE = False
 RUN_TRAIN_PHASE = True
 RUN_EVALUATION_PHASE = True
+RUN_ANOMALY_PHASE = False
+RUN_INSPECT_ANOMALY_PHASE = False
 
 # -----------------------------------------------------------------------------
 # FastF1 extraction setup
@@ -38,7 +41,7 @@ YEARS = [2021, 2022, 2023, 2024, 2025]
 # Manual mode switch (no CLI):
 # - "PRUEBA": few GPs per year + small lap sample
 # - "COMPLETO": all configured GPs/drivers + full laps
-RUN_MODE = "PRUEBA"
+RUN_MODE = "COMPLETO"
 
 # Keep this list manual and editable. FastF1 race names are passed directly.
 FULL_GPS_BY_YEAR = {
@@ -343,6 +346,17 @@ TARGET_COLUMN = "y_delta_d_1s"
 TEST_LAP_RATIO = 0.20
 RANDOM_STATE = 42
 
+# Optional training-only filters on the existing final dataset.
+# They do not rebuild the pipeline; they only limit what train_baseline.py reads.
+TRAIN_YEARS = [2021, 2022, 2023]
+TRAIN_TSFEL_MAX_FEATURES = 30
+
+# Optional RAM guards for local training on large datasets.
+TRAIN_MAX_ROWS = 300_000
+TEST_MAX_ROWS = 100_000
+RANDOM_FOREST_MAX_SAMPLES = 100_000
+RANDOM_FOREST_N_JOBS = 1
+
 LINEAR_REGRESSION_USE_SCALING = True
 DECISION_TREE_MAX_DEPTH = 12
 RANDOM_FOREST_N_ESTIMATORS = 250
@@ -350,3 +364,35 @@ RANDOM_FOREST_MAX_DEPTH = 18
 
 # Optional advanced model extension.
 TRAIN_EXTRA_MODEL = False
+
+# -----------------------------------------------------------------------------
+# Anomaly detection setup
+# -----------------------------------------------------------------------------
+ANOMALY_MODEL_NAME = "best"
+ANOMALY_SCORE_TYPE = "absolute_residual"
+
+ANOMALY_THRESHOLD_METHOD = "quantile"
+ANOMALY_THRESHOLD_QUANTILE = 0.99
+
+ANOMALY_USE_ADWIN = True
+ADWIN_DELTA = 0.002
+ADWIN_CLOCK = 32
+
+# Optional future extensions. Disabled by default.
+ANOMALY_USE_KSWIN = False
+KSWIN_ALPHA = 0.005
+KSWIN_WINDOW_SIZE = 100
+KSWIN_STAT_SIZE = 30
+
+ANOMALY_USE_PAGEHINKLEY = False
+PAGEHINKLEY_MIN_INSTANCES = 30
+PAGEHINKLEY_DELTA = 0.005
+PAGEHINKLEY_THRESHOLD = 50.0
+
+ANOMALY_USE_HALFSPACETREES = False
+
+ANOMALY_TIME_SORT_COLUMNS = ["Year", "GP", "Driver", "LapUID", "SampleInLap"]
+ANOMALY_TOP_N = 50
+ANOMALY_PLOTS_TOP_LAPS = 10
+ANOMALY_PLOTS_OUTPUT_DIR = ANOMALY_DIR / "plots"
+ANOMALY_REFERENCE_MODE = "same_driver_same_gp"
