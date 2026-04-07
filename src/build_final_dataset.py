@@ -1,10 +1,10 @@
-"""Phase 4 entrypoint: build the final dataset with TSFEL features."""
+"""Punto de entrada de la fase 4."""
 
 from src.build_dataset import build_final_dataset
 
 
 def run_build_final_phase() -> None:
-    """Execute phase 4 only."""
+    """Ejecuta la fase 4."""
     build_final_dataset()
 
 

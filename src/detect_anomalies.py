@@ -1,4 +1,4 @@
-"""Phase 7: anomaly detection from residuals and drift events from ADWIN."""
+"""Fase 7: deteccion de anomalias con residuales y eventos de drift con ADWIN."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ GP_SUMMARY_FILE = config.ANOMALY_DIR / "anomaly_by_gp.parquet"
 
 
 def _to_json_value(value: Any) -> Any:
-    """Convert numpy/pandas scalars to plain JSON-compatible Python values."""
+    """Convierte escalares de numpy y pandas a valores compatibles con JSON."""
     if isinstance(value, (np.integer,)):
         return int(value)
     if isinstance(value, (np.floating,)):
@@ -53,13 +53,13 @@ def _to_json_value(value: Any) -> Any:
 
 
 def _json_dump(path: Path, payload: Any) -> None:
-    """Write a JSON payload with pretty indentation."""
+    """Escribe un JSON con una indentacion legible."""
     with open(path, "w", encoding="utf-8") as file:
         json.dump(payload, file, indent=2, ensure_ascii=False)
 
 
 def load_final_dataset() -> pd.DataFrame | None:
-    """Load the final dataset and apply minimal cleanup."""
+    """Carga el dataset final y aplica una limpieza minima."""
     if not FINAL_DATASET_FILE.exists():
         print(f"Final dataset not found: {FINAL_DATASET_FILE}")
         return None
@@ -73,7 +73,7 @@ def load_final_dataset() -> pd.DataFrame | None:
 
     data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=[config.TARGET_COLUMN]).copy()
 
-    # Keep imputation conservative: numeric columns only, and forward-fill inside each lap.
+    # Manten la imputacion conservadora: solo columnas numericas y forward-fill por vuelta.
     numeric_columns = data.select_dtypes(include=["number"]).columns.tolist()
     if numeric_columns:
         if "LapUID" in data.columns:
@@ -88,7 +88,7 @@ def load_final_dataset() -> pd.DataFrame | None:
 
 
 def resolve_model_name() -> str | None:
-    """Resolve the model name to use for anomaly scoring."""
+    """Resuelve el nombre del modelo que se usara para puntuar anomalias."""
     if config.ANOMALY_MODEL_NAME != "best":
         return config.ANOMALY_MODEL_NAME
 
@@ -109,7 +109,7 @@ def resolve_model_name() -> str | None:
 
 
 def load_model(model_name: str) -> Any | None:
-    """Load a trained sklearn model artifact from disk."""
+    """Carga desde disco un artefacto de modelo sklearn ya entrenado."""
     model_path = config.MODELS_DIR / f"{model_name}.joblib"
     if not model_path.exists():
         print(f"Model file not found: {model_path}")
@@ -122,7 +122,7 @@ def load_model(model_name: str) -> Any | None:
 
 
 def load_or_create_split(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, str]:
-    """Reuse train/test laps if available, else rebuild split by LapUID."""
+    """Reutiliza el split de vueltas si existe o lo reconstruye por LapUID."""
     if SPLIT_INFO_FILE.exists():
         try:
             with open(SPLIT_INFO_FILE, "r", encoding="utf-8") as file:
@@ -173,7 +173,7 @@ def build_model_inputs(
     train_data: pd.DataFrame,
     test_data: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, pd.DataFrame, pd.DataFrame]:
-    """Build train/test matrices and metadata frames with minimal assumptions."""
+    """Construye matrices train/test y metadatos con supuestos minimos."""
     drop_columns = ["Time", "SessionTime", "Date", "LapUID", config.TARGET_COLUMN]
     train_features = train_data.drop(columns=[col for col in drop_columns if col in train_data.columns])
     test_features = test_data.drop(columns=[col for col in drop_columns if col in test_data.columns])
@@ -219,7 +219,7 @@ def predict_with_model(
     x_train: pd.DataFrame,
     x_test: pd.DataFrame,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Generate train and test predictions with optional scaler for linear model."""
+    """Genera predicciones de train y test con scaler opcional para el modelo lineal."""
     if model_name == "LinearRegression" and config.LINEAR_REGRESSION_USE_SCALING:
         scaler_path = config.MODELS_DIR / "linear_scaler.joblib"
         if scaler_path.exists():
@@ -240,7 +240,7 @@ def predict_with_model(
 
 
 def compute_threshold(train_scores: np.ndarray) -> float:
-    """Compute anomaly threshold using a simple configured rule."""
+    """Calcula el umbral de anomalias con la regla configurada."""
     if train_scores.size == 0:
         raise ValueError("Cannot compute threshold with empty train score array.")
 
@@ -256,7 +256,7 @@ def compute_threshold(train_scores: np.ndarray) -> float:
 
 
 def sort_temporal(data: pd.DataFrame) -> pd.DataFrame:
-    """Sort by configured temporal keys if present in the data."""
+    """Ordena por las claves temporales configuradas si estan presentes."""
     sort_columns = [col for col in config.ANOMALY_TIME_SORT_COLUMNS if col in data.columns]
     if not sort_columns:
         return data.sort_index(kind="mergesort").reset_index(drop=True)
@@ -264,7 +264,7 @@ def sort_temporal(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_drift_detectors() -> dict[str, Any]:
-    """Build configured drift detectors (ADWIN by default)."""
+    """Construye los detectores de drift configurados."""
     detector_builders: list[tuple[bool, str, Any]] = []
     detector_builders.append(
         (
@@ -313,7 +313,7 @@ def build_drift_detectors() -> dict[str, Any]:
 
 
 def detect_drift_events(test_scores: pd.DataFrame) -> list[dict[str, Any]]:
-    """Run configured drift detectors over the ordered test anomaly score stream."""
+    """Ejecuta los detectores de drift sobre la secuencia ordenada de scores en test."""
     detectors = build_drift_detectors()
     if not detectors:
         return []
@@ -353,7 +353,7 @@ def detect_drift_events(test_scores: pd.DataFrame) -> list[dict[str, Any]]:
 
 
 def save_summary_tables(test_scores: pd.DataFrame) -> None:
-    """Save simple summary tables for top samples, laps, drivers and GPs."""
+    """Guarda tablas resumen sencillas para muestras, vueltas, pilotos y GP."""
     top_samples = test_scores.sort_values("anomaly_score", ascending=False).head(config.ANOMALY_TOP_N)
     top_samples.to_parquet(TOP_SAMPLES_FILE, index=False)
 
@@ -406,7 +406,7 @@ def save_summary_tables(test_scores: pd.DataFrame) -> None:
 
 
 def run_anomaly_detection() -> None:
-    """Run residual-based anomaly detection and drift detection with ADWIN."""
+    """Ejecuta deteccion de anomalias por residual y deteccion de drift con ADWIN."""
     print_phase("PHASE 7 - ANOMALY DETECTION")
     ensure_directories([config.ANOMALY_DIR])
 

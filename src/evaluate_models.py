@@ -1,4 +1,4 @@
-"""Phase 6: offline evaluation tables and plots from saved predictions."""
+"""Fase 6: tablas y graficos offline de evaluacion a partir de predicciones guardadas."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ RESIDUAL_PLOT_FILE = config.EVALUATION_DIR / "residuals_histogram.png"
 
 
 def make_metrics_plot(metrics: pd.DataFrame) -> None:
-    """Create simple bar charts for MAE, RMSE and R2."""
+    """Crea graficos de barras simples para MAE, RMSE y R2."""
     fig, axes = plt.subplots(1, 3, figsize=(15, 4))
 
     sns.barplot(
@@ -64,7 +64,7 @@ def make_metrics_plot(metrics: pd.DataFrame) -> None:
 
 
 def make_scatter_plot(predictions: pd.DataFrame) -> None:
-    """Create real vs predicted scatter plot for each model."""
+    """Crea un scatter real frente a predicho para cada modelo."""
     pred_columns = [col for col in predictions.columns if col.startswith("y_pred_")]
     n_models = len(pred_columns)
     if n_models == 0:
@@ -91,7 +91,7 @@ def make_scatter_plot(predictions: pd.DataFrame) -> None:
 
 
 def make_residual_plot(predictions: pd.DataFrame) -> None:
-    """Create residual histograms for all models."""
+    """Crea histogramas de residuos para todos los modelos."""
     residual_data = []
 
     for pred_col in [col for col in predictions.columns if col.startswith("y_pred_")]:
@@ -128,7 +128,7 @@ def make_residual_plot(predictions: pd.DataFrame) -> None:
 
 
 def run_evaluation() -> None:
-    """Generate offline evaluation outputs from saved model artifacts."""
+    """Genera salidas de evaluacion offline a partir de los artefactos guardados."""
     print_phase("PHASE 6 - OFFLINE EVALUATION")
 
     if not METRICS_CSV_FILE.exists() or not PREDICTIONS_FILE.exists():

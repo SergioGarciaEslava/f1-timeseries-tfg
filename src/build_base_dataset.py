@@ -1,10 +1,10 @@
-"""Phase 2 entrypoint: build the base dataset."""
+"""Punto de entrada de la fase 2."""
 
 from src.build_dataset import build_base_dataset
 
 
 def run_build_base_phase() -> None:
-    """Execute phase 2 only."""
+    """Ejecuta la fase 2."""
     build_base_dataset()
 
 

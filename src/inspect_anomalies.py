@@ -1,4 +1,4 @@
-"""Phase 8: offline visual inspection for anomalous laps."""
+"""Fase 8: inspeccion visual offline de vueltas anomalas."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ INSPECTION_SUMMARY_FILE = config.ANOMALY_DIR / "inspected_anomalies_summary.csv"
 
 
 def load_input_tables() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame] | None:
-    """Load required input tables for the anomaly inspection phase."""
+    """Carga las tablas necesarias para la fase de inspeccion de anomalias."""
     required_files = [
         FINAL_DATASET_FILE,
         ANOMALY_SCORES_FILE,
@@ -68,7 +68,7 @@ def load_input_tables() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame] | Non
 
 
 def build_lap_score_table(anomaly_scores: pd.DataFrame) -> pd.DataFrame:
-    """Build lap-level anomaly statistics from the sample-level score table."""
+    """Construye estadisticos por vuelta a partir de scores por muestra."""
     group_columns = [column for column in ["LapUID", "Year", "GP", "Driver", "LapNumber"] if column in anomaly_scores.columns]
     lap_scores = (
         anomaly_scores.groupby(group_columns, dropna=False)
@@ -87,7 +87,7 @@ def build_lap_score_table(anomaly_scores: pd.DataFrame) -> pd.DataFrame:
 
 
 def select_top_anomalous_laps(anomaly_by_lap: pd.DataFrame) -> pd.DataFrame:
-    """Select the top anomalous laps using the configured lap-level ranking."""
+    """Selecciona las vueltas mas anomalas usando el ranking configurado."""
     ranking = anomaly_by_lap.sort_values(
         ["mean_anomaly_score", "max_anomaly_score"],
         ascending=[False, False],
@@ -97,7 +97,7 @@ def select_top_anomalous_laps(anomaly_by_lap: pd.DataFrame) -> pd.DataFrame:
 
 
 def find_reference_lap(target_lap: pd.Series, lap_scores: pd.DataFrame) -> tuple[pd.Series | None, str]:
-    """Find a simple reference lap using same driver/GP, then same driver/year."""
+    """Busca una vuelta de referencia con mismo piloto/GP y luego mismo piloto/ano."""
     base_filter = lap_scores["LapUID"] != target_lap["LapUID"]
 
     same_driver_gp = lap_scores.loc[
@@ -120,7 +120,7 @@ def find_reference_lap(target_lap: pd.Series, lap_scores: pd.DataFrame) -> tuple
 
 
 def merge_lap_samples(final_dataset: pd.DataFrame, anomaly_scores: pd.DataFrame, lap_uid: str) -> pd.DataFrame:
-    """Merge telemetry and anomaly scores for one lap using lap-local sample keys."""
+    """Une telemetria y scores de anomalia para una vuelta usando claves locales."""
     telemetry = final_dataset.loc[final_dataset["LapUID"] == lap_uid].copy()
     scores = anomaly_scores.loc[anomaly_scores["LapUID"] == lap_uid].copy()
 
@@ -138,7 +138,7 @@ def merge_lap_samples(final_dataset: pd.DataFrame, anomaly_scores: pd.DataFrame,
 
 
 def prepare_distance_frame(lap_samples: pd.DataFrame) -> pd.DataFrame:
-    """Keep only valid distance samples and enforce a monotonic interpolation axis."""
+    """Conserva distancias validas y fuerza un eje monotono para interpolar."""
     distance_frame = lap_samples.dropna(subset=["Distance"]).copy()
     if distance_frame.empty:
         return distance_frame
@@ -153,7 +153,7 @@ def interpolate_reference_series(
     reference_frame: pd.DataFrame,
     column_name: str,
 ) -> np.ndarray:
-    """Interpolate one reference signal onto the anomalous lap distance grid."""
+    """Interpola una senal de referencia sobre la malla de distancia de la vuelta anomala."""
     if column_name not in anomaly_frame.columns or column_name not in reference_frame.columns:
         return np.full(len(anomaly_frame), np.nan)
 
@@ -169,7 +169,7 @@ def interpolate_reference_series(
 
 
 def build_aligned_frame(anomaly_samples: pd.DataFrame, reference_samples: pd.DataFrame) -> pd.DataFrame:
-    """Align the reference lap to the anomalous lap using distance interpolation."""
+    """Alinea la vuelta de referencia con la vuelta anomala por interpolacion en distancia."""
     anomaly_frame = prepare_distance_frame(anomaly_samples)
     reference_frame = prepare_distance_frame(reference_samples)
 
@@ -204,7 +204,7 @@ def save_main_figure(
     reference_mode: str,
     output_path: Path,
 ) -> None:
-    """Save the main comparison figure with telemetry and anomaly score."""
+    """Guarda la figura principal de comparacion con telemetria y score de anomalia."""
     metric_rows = [
         ("Speed", "Speed (km/h)"),
         ("Throttle", "Throttle (%)"),
@@ -248,7 +248,7 @@ def save_main_figure(
 
 
 def save_delta_figure(aligned_frame: pd.DataFrame, target_lap: pd.Series, output_path: Path) -> None:
-    """Save the delta figure against the selected reference lap."""
+    """Guarda la figura de deltas frente a la vuelta de referencia elegida."""
     metric_rows = [
         ("speed_delta", "Speed delta"),
         ("throttle_delta", "Throttle delta"),
@@ -277,7 +277,7 @@ def save_delta_figure(aligned_frame: pd.DataFrame, target_lap: pd.Series, output
 
 
 def save_track_figure(aligned_frame: pd.DataFrame, target_lap: pd.Series, output_path: Path) -> bool:
-    """Save a simple track map colored by anomaly score if X/Y are available."""
+    """Guarda un mapa simple del circuito coloreado por anomalia si hay X/Y."""
     required_columns = ["anomaly_X", "anomaly_Y", "anomaly_anomaly_score"]
     if any(column not in aligned_frame.columns for column in required_columns):
         return False
@@ -324,7 +324,7 @@ def inspect_one_lap(
     final_dataset: pd.DataFrame,
     anomaly_scores: pd.DataFrame,
 ) -> dict[str, object]:
-    """Generate visual artifacts for one anomalous lap and return a summary row."""
+    """Genera artefactos visuales para una vuelta anomala y devuelve una fila resumen."""
     summary_row = {
         "LapUID": target_lap["LapUID"],
         "Driver": target_lap["Driver"],
@@ -375,7 +375,7 @@ def inspect_one_lap(
 
 
 def run_anomaly_inspection() -> None:
-    """Run a simple offline visual inspection for the top anomalous laps."""
+    """Ejecuta una inspeccion visual offline simple de las vueltas mas anomalas."""
     print_phase("PHASE 8 - VISUAL ANOMALY INSPECTION")
 
     if config.ANOMALY_REFERENCE_MODE != "same_driver_same_gp":

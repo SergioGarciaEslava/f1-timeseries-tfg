@@ -1,4 +1,4 @@
-"""Phase 3: select TSFEL features with simple filter methods."""
+"""Fase 3: selecciona variables TSFEL con filtros simples."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ SUMMARY_FILE = config.FEATURE_SELECTION_DIR / "feature_selection_summary.json"
 
 
 def sample_laps(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
-    """Pick a controlled random sample of laps to keep RAM usage under control."""
+    """Toma una muestra aleatoria controlada de vueltas para limitar el uso de RAM."""
     lap_ids = base_data["LapUID"].drop_duplicates()
 
     if len(lap_ids) <= max_laps:
@@ -33,7 +33,7 @@ def sample_laps(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
 
 
 def build_tsfel_matrix(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Extract TSFEL features lap by lap and return feature matrix + target."""
+    """Extrae variables TSFEL vuelta a vuelta y devuelve matriz de variables y target."""
     tsfel_cfg = tsfel.get_features_by_domain("statistical")
 
     feature_chunks: list[pd.DataFrame] = []
@@ -80,7 +80,7 @@ def build_tsfel_matrix(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Seri
 
 
 def clean_feature_matrix(features: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """Remove columns with too many NaNs or constant values and fill remaining NaNs."""
+    """Elimina columnas con demasiados NaN o constantes y rellena los NaN restantes."""
     initial_columns = len(features.columns)
 
     nan_ratio = features.isna().mean()
@@ -104,7 +104,7 @@ def clean_feature_matrix(features: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 
 def correlation_filter(features: pd.DataFrame, threshold: float) -> tuple[pd.DataFrame, list[str]]:
-    """Drop one feature from highly correlated feature pairs."""
+    """Elimina una variable de cada par con correlacion alta."""
     if features.empty:
         return features, []
 
@@ -118,7 +118,7 @@ def correlation_filter(features: pd.DataFrame, threshold: float) -> tuple[pd.Dat
 
 
 def rank_and_select_features(features: pd.DataFrame, target: pd.Series) -> tuple[pd.DataFrame, list[str]]:
-    """Rank features with MI and correlation with target, then select best subset."""
+    """Ordena variables con MI y correlacion con el target y selecciona el mejor subconjunto."""
     if features.empty:
         return pd.DataFrame(columns=["feature", "mutual_information", "abs_correlation_with_target"]), []
 
@@ -143,7 +143,7 @@ def rank_and_select_features(features: pd.DataFrame, target: pd.Series) -> tuple
 
 
 def run_tsfel_feature_selection() -> None:
-    """Run TSFEL feature discovery and save ranking + selected features."""
+    """Ejecuta la seleccion de variables TSFEL y guarda ranking y seleccion final."""
     print_phase("PHASE 3 - TSFEL FEATURE SELECTION")
 
     if not BASE_DATASET_FILE.exists():

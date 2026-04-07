@@ -1,13 +1,10 @@
-"""Simple orchestrator for the F1 telemetry time-series pipeline.
-
-Edit phase flags in src/config.py and run this script.
-"""
+"""Punto de entrada del pipeline."""
 
 from src import config
 
 
 def run_pipeline() -> None:
-    """Execute selected phases in order."""
+    """Ejecuta las fases activadas en orden."""
     if config.RUN_EXTRACT_PHASE:
         from src.extract_data import run_extraction
 
