@@ -347,7 +347,7 @@ TEST_LAP_RATIO = 0.20
 RANDOM_STATE = 42
 
 # Filtros opcionales sobre el dataset final ya creado.
-# No reconstruyen el pipeline; solo limitan lo que lee train_baseline.py.
+# No reconstruyen el pipeline; solo limitan lo que lee entrenar_modelos.py.
 TRAIN_YEARS = [2021, 2022, 2023]
 TRAIN_TSFEL_MAX_FEATURES = 30
 

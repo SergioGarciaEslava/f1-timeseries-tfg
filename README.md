@@ -53,15 +53,18 @@ f1-timeseries-tfg/
 ├── src/
 │   ├── __init__.py
 │   ├── config.py
-│   ├── utils.py
-│   ├── data_pipeline.py
-│   ├── extract_data.py
-│   ├── build_dataset.py
-│   ├── feature_selection_tsfel.py
-│   ├── train_baseline.py
-│   ├── evaluate_models.py
-│   ├── detect_anomalies.py
-│   └── inspect_anomalies.py
+│   ├── utils_rutas.py
+│   ├── utils_datos.py
+│   ├── utils_parquet.py
+│   ├── utils_serializacion.py
+│   ├── pipeline_datos.py
+│   ├── extraer_datos.py
+│   ├── construir_dataset.py
+│   ├── seleccion_tsfel.py
+│   ├── entrenar_modelos.py
+│   ├── evaluar_modelos.py
+│   ├── detectar_anomalias.py
+│   └── inspeccionar_anomalias.py
 ├── data/
 │   ├── raw/
 │   ├── interim/
@@ -78,24 +81,24 @@ f1-timeseries-tfg/
 
 ```mermaid
 flowchart TD
-    A[Phase 1: extract_data.py] --> B[Phase 2: build_dataset.py]
-    B --> C[Phase 3: feature_selection_tsfel.py]
-    C --> D[Phase 4: build_dataset.py]
-    D --> E[Phase 5: train_baseline.py]
-    E --> F[Phase 6: evaluate_models.py]
-    F --> G[Phase 7: detect_anomalies.py]
-    G --> H[Phase 8: inspect_anomalies.py]
+    A[Phase 1: extraer_datos.py] --> B[Phase 2: construir_dataset.py]
+    B --> C[Phase 3: seleccion_tsfel.py]
+    C --> D[Phase 4: construir_dataset.py]
+    D --> E[Phase 5: entrenar_modelos.py]
+    E --> F[Phase 6: evaluar_modelos.py]
+    F --> G[Phase 7: detectar_anomalias.py]
+    G --> H[Phase 8: inspeccionar_anomalias.py]
 ```
 
 ## Scripts y qué hace cada uno
 
-- `src/extract_data.py`
+- `src/extraer_datos.py`
   - Carga sesiones FastF1.
   - Filtra vueltas limpias.
   - Extrae telemetría a 1 Hz.
   - Guarda parquet en `data/raw/`.
 
-- `src/build_dataset.py`
+- `src/construir_dataset.py`
   - Reúne la lógica de la fase 2 y la fase 4.
   - Construye el dataset base (`data/interim/base_dataset.parquet`) con:
     - target `y_delta_d_1s`,
@@ -104,7 +107,7 @@ flowchart TD
   - Construye el dataset final (`data/processed/final_dataset.parquet`) añadiendo TSFEL por vuelta.
   - Incluye lectura incremental de parquet, escritura por lotes y control explícito de memoria para datasets grandes.
 
-- `src/feature_selection_tsfel.py`
+- `src/seleccion_tsfel.py`
   - Toma muestra controlada de vueltas.
   - Extrae TSFEL estadístico.
   - Limpia columnas constantes/NaN.
@@ -112,7 +115,7 @@ flowchart TD
   - Calcula mutual information.
   - Guarda ranking y lista final de features TSFEL.
 
-- `src/train_baseline.py`
+- `src/entrenar_modelos.py`
   - Lee dataset final sin materializarlo completo en memoria cuando el volumen es grande.
   - Permite entrenar directamente desde el `final_dataset.parquet` ya creado, filtrando años sin rehacer el pipeline.
   - Permite limitar cuántas features TSFEL se usan en entrenamiento a partir del ranking ya guardado.
@@ -122,10 +125,10 @@ flowchart TD
   - Entrena baseline models.
   - Guarda métricas, predicciones y modelos.
 
-- `src/evaluate_models.py`
+- `src/evaluar_modelos.py`
   - Crea tablas y gráficos offline de comparación.
 
-- `src/detect_anomalies.py`
+- `src/detectar_anomalias.py`
   - Reutiliza un modelo supervisado ya entrenado.
   - Reutiliza el mismo split por `LapUID` ya guardado para entrenamiento.
   - Filtra años y límites de filas si están configurados para no volver a cargar más datos de los que la máquina local soporta.
@@ -135,7 +138,7 @@ flowchart TD
   - Usa ADWIN para detectar drift/cambios de régimen sobre la serie de scores.
   - Guarda scores, umbrales, eventos de drift y tablas de resumen.
 
-- `src/inspect_anomalies.py`
+- `src/inspeccionar_anomalias.py`
   - Carga primero `anomaly_scores.parquet` y `anomaly_by_lap.parquet`.
   - Selecciona las vueltas más anómalas.
   - Busca una vuelta de referencia simple:
@@ -157,7 +160,7 @@ Durante la construcción de datasets grandes aparecieron varios problemas práct
   - En datasets grandes esto provocaba picos de memoria innecesarios y cierres del entorno.
   - **Solución aplicada**:
     - la fase 2 ahora escribe `base_dataset.parquet` de forma incremental;
-    - se usa un escritor de parquet por lotes en `src/build_dataset.py`;
+    - se usa un escritor de parquet por lotes en `src/construir_dataset.py`;
     - el dataset ya no se materializa completo en RAM antes de persistirse.
 
 - **Problema 2: la fase 4 cargaba `base_dataset.parquet` completo**
@@ -202,19 +205,19 @@ Durante la construcción de datasets grandes aparecieron varios problemas práct
 - **Problema 7: el entrenamiento baseline no cabía en una máquina de 16 GB**
   - Cargar el `final_dataset.parquet` entero, separar `train/test`, expandir categóricas y entrenar un `RandomForest` grande provocaba cierres del entorno por memoria.
   - **Solución aplicada**:
-    - `src/train_baseline.py` ya no necesita materializar todo el dataset a la vez;
+    - `src/entrenar_modelos.py` ya no necesita materializar todo el dataset a la vez;
     - el split se mantiene por `LapUID`, pero se pueden filtrar años, recortar TSFEL y limitar muestras;
     - el muestreo se hace por vueltas completas y repartido por `Year`, para no acabar entrenando accidentalmente con un solo año.
 
 - **Problema 8: la fase 7 de anomalías seguía ignorando parte de esos límites**
-  - Aunque entrenamiento ya iba recortado, una versión intermedia de `detect_anomalies.py` volvía a acercarse al dataset completo para reconstruir su propio split y preparar inputs.
+  - Aunque entrenamiento ya iba recortado, una versión intermedia de `detectar_anomalias.py` volvía a acercarse al dataset completo para reconstruir su propio split y preparar inputs.
   - **Solución aplicada**:
     - la fase 7 reutiliza el split de entrenamiento guardado en `train_test_laps.json`;
     - si existen límites de años o filas, se aplican también al subconjunto usado para anomalías;
     - esto evita que la detección de anomalías consuma más RAM que el entrenamiento sobre el mismo experimento.
 
 - **Problema 9: la fase 8 sí completaba la fase 7 pero se caía justo después**
-  - El diagnóstico real se hizo comparando timestamps de artefactos y `journalctl`: los ficheros de anomalías sí se escribían, pero `inspect_anomalies.py` seguía cargando `final_dataset.parquet` completo aunque solo dibujase unas pocas vueltas.
+  - El diagnóstico real se hizo comparando timestamps de artefactos y `journalctl`: los ficheros de anomalías sí se escribían, pero `inspeccionar_anomalias.py` seguía cargando `final_dataset.parquet` completo aunque solo dibujase unas pocas vueltas.
   - **Solución aplicada**:
     - la fase 8 resuelve primero cuáles son las vueltas anómalas top y sus referencias;
     - solo entonces lee del parquet base esas `LapUID` concretas y las columnas de telemetría necesarias para los gráficos;
@@ -244,34 +247,34 @@ Estas medidas no convierten el pipeline en "barato" computacionalmente, pero sí
 
 ## Artefactos generados por fase
 
-- Phase 1 (`extract_data.py`)
+- Phase 1 (`extraer_datos.py`)
   - `data/raw/*.parquet`
 
-- Phase 2 (`construir_dataset_base` en `build_dataset.py`)
+- Phase 2 (`construir_dataset_base` en `construir_dataset.py`)
   - `data/interim/base_dataset.parquet`
 
-- Phase 3 (`feature_selection_tsfel.py`)
+- Phase 3 (`seleccion_tsfel.py`)
   - `data/artifacts/feature_selection/tsfel_feature_ranking.csv`
   - `data/artifacts/feature_selection/selected_tsfel_features.json`
   - `data/artifacts/feature_selection/feature_selection_summary.json`
 
-- Phase 4 (`construir_dataset_final` en `build_dataset.py`)
+- Phase 4 (`construir_dataset_final` en `construir_dataset.py`)
   - `data/processed/final_dataset.parquet`
 
-- Phase 5 (`train_baseline.py`)
+- Phase 5 (`entrenar_modelos.py`)
   - `data/artifacts/model_results.csv`
   - `data/artifacts/model_results.json`
   - `data/artifacts/test_predictions.parquet`
   - `data/artifacts/train_test_laps.json`
   - `data/artifacts/models/*.joblib`
 
-- Phase 6 (`evaluate_models.py`)
+- Phase 6 (`evaluar_modelos.py`)
   - `data/artifacts/evaluation/model_comparison.csv`
   - `data/artifacts/evaluation/metrics_barplot.png`
   - `data/artifacts/evaluation/real_vs_predicted.png`
   - `data/artifacts/evaluation/residuals_histogram.png`
 
-- Phase 7 (`detect_anomalies.py`)
+- Phase 7 (`detectar_anomalias.py`)
   - `data/artifacts/anomaly/anomaly_scores.parquet`
   - `data/artifacts/anomaly/drift_events.json`
   - `data/artifacts/anomaly/thresholds.json`
@@ -281,7 +284,7 @@ Estas medidas no convierten el pipeline en "barato" computacionalmente, pero sí
   - `data/artifacts/anomaly/anomaly_by_driver.parquet`
   - `data/artifacts/anomaly/anomaly_by_gp.parquet`
 
-- Phase 8 (`inspect_anomalies.py`)
+- Phase 8 (`inspeccionar_anomalias.py`)
   - `data/artifacts/anomaly/plots/*_comparison.png`
   - `data/artifacts/anomaly/plots/*_delta.png`
   - `data/artifacts/anomaly/plots/*_track.png` (si existen `X` e `Y`)
@@ -347,7 +350,7 @@ La lectura correcta es esta:
 
 ## Cómo funciona la fase 7
 
-`detect_anomalies.py` sigue este esquema:
+`detectar_anomalias.py` sigue este esquema:
 
 1. reutiliza el split de vueltas de entrenamiento;
 2. carga solo las filas que pertenecen a ese split y a los años configurados;
@@ -431,7 +434,7 @@ Parámetros importantes:
 Nota:
 
 - Los parámetros nuevos de control de memoria en entrenamiento son opcionales.
-- Si no están definidos todavía en `src/config.py`, `src/train_baseline.py` usa valores por defecto internos mediante `getattr(...)`.
+- Si no están definidos todavía en `src/config.py`, `src/entrenar_modelos.py` usa valores por defecto internos mediante `getattr(...)`.
 - `TRAIN_YEARS` y `TRAIN_TSFEL_MAX_FEATURES` actúan solo en fase de entrenamiento.
 - Estos filtros no reconstruyen `raw`, `base_dataset.parquet` ni `final_dataset.parquet`; simplemente limitan qué filas y columnas se leen desde el dataset final ya existente.
 - Anomalías:
@@ -522,7 +525,7 @@ elif RUN_MODE == "COMPLETO":
     MAX_LAPS_PER_DRIVER = None
 ```
 
-`extract_data.py` recorre de forma directa:
+`extraer_datos.py` recorre de forma directa:
 
 1. `for year in YEARS`
 2. `gp_list = GPS_BY_YEAR[year]`
@@ -530,17 +533,17 @@ elif RUN_MODE == "COMPLETO":
 
 ## Ejecución paso a paso (recomendado)
 
-Usa el Python del entorno local. Para las fases 2 y 4, activa solo la fase que quieras en `src/config.py` y ejecuta `main.py`, porque ambas viven en `src/build_dataset.py`.
+Usa el Python del entorno local. Para las fases 2 y 4, activa solo la fase que quieras en `src/config.py` y ejecuta `main.py`, porque ambas viven en `src/construir_dataset.py`.
 
 ```bash
-./.venv/bin/python src/extract_data.py
+./.venv/bin/python src/extraer_datos.py
 ./.venv/bin/python main.py
-./.venv/bin/python src/feature_selection_tsfel.py
+./.venv/bin/python src/seleccion_tsfel.py
 ./.venv/bin/python main.py
-./.venv/bin/python src/train_baseline.py
-./.venv/bin/python src/evaluate_models.py
-./.venv/bin/python src/detect_anomalies.py
-./.venv/bin/python src/inspect_anomalies.py
+./.venv/bin/python src/entrenar_modelos.py
+./.venv/bin/python src/evaluar_modelos.py
+./.venv/bin/python src/detectar_anomalias.py
+./.venv/bin/python src/inspeccionar_anomalias.py
 ```
 
 ## Ejecución orquestada (sin CLI)
@@ -567,7 +570,7 @@ Con eso se ajustan automáticamente:
 
 ## Fase 7: ejecución y salida
 
-Flujo simple de `detect_anomalies.py`:
+Flujo simple de `detectar_anomalias.py`:
 
 1. Reutiliza `data/artifacts/train_test_laps.json` (si no existe, crea split por `LapUID`).
 2. Lee desde `data/processed/final_dataset.parquet` solo las filas necesarias para ese split y respetando los filtros configurados.
@@ -588,7 +591,7 @@ Resumen que imprime al finalizar:
 
 ## Cambios recientes en entrenamiento y por qué se hicieron
 
-Se modificó `src/train_baseline.py` para que el entrenamiento sea viable con el dataset completo. El problema detectado era de memoria: al cargar `final_dataset.parquet` entero en pandas, hacer copias para `train/test`, expandir categóricas con `get_dummies` y entrenar `RandomForest` en paralelo, el consumo de RAM podía crecer lo suficiente como para cerrar VS Code o tumbar la sesión.
+Se modificó `src/entrenar_modelos.py` para que el entrenamiento sea viable con el dataset completo. El problema detectado era de memoria: al cargar `final_dataset.parquet` entero en pandas, hacer copias para `train/test`, expandir categóricas con `get_dummies` y entrenar `RandomForest` en paralelo, el consumo de RAM podía crecer lo suficiente como para cerrar VS Code o tumbar la sesión.
 
 Cambios aplicados:
 
@@ -655,11 +658,11 @@ RANDOM_FOREST_MAX_SAMPLES = 200_000
 RANDOM_FOREST_N_JOBS = 1
 ```
 
-Este ajuste no modifica el dataset en disco. Solo hace que `src/train_baseline.py` lea un subconjunto más viable del parquet ya existente para poder probar todos los modelos configurados en una máquina local sin rehacer fases previas.
+Este ajuste no modifica el dataset en disco. Solo hace que `src/entrenar_modelos.py` lea un subconjunto más viable del parquet ya existente para poder probar todos los modelos configurados en una máquina local sin rehacer fases previas.
 
 ## Fase 8: inspección visual de anomalías
 
-`inspect_anomalies.py` añade una fase offline y simple para interpretar vueltas anómalas sin web, sin CLI y sin tocar el pipeline principal.
+`inspeccionar_anomalias.py` añade una fase offline y simple para interpretar vueltas anómalas sin web, sin CLI y sin tocar el pipeline principal.
 
 Entradas:
 

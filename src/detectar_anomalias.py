@@ -13,7 +13,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 
 from src import config
-from src.train_baseline import (
+from src.entrenar_modelos import (
     CATEGORICAL_COLUMNS,
     TEST_MAX_ROWS,
     TRAIN_MAX_ROWS,
@@ -24,7 +24,9 @@ from src.train_baseline import (
     cargar_metadatos_division,
     muestrear_vueltas_por_ano,
 )
-from src.utils import asegurar_directorios, imprimir_fase
+from src.utils_datos import construir_tabla_informacion
+from src.utils_rutas import asegurar_directorios, imprimir_fase
+from src.utils_serializacion import a_valor_json, guardar_json
 
 try:
     from river import drift as river_drift
@@ -49,42 +51,6 @@ LAP_SUMMARY_FILE = config.ANOMALY_DIR / "anomaly_by_lap.parquet"
 DRIVER_SUMMARY_FILE = config.ANOMALY_DIR / "anomaly_by_driver.parquet"
 GP_SUMMARY_FILE = config.ANOMALY_DIR / "anomaly_by_gp.parquet"
 
-
-def _a_valor_json(value: Any) -> Any:
-    """Convierte escalares de numpy y pandas a valores compatibles con JSON.
-
-    Recibe:
-        value: Valor que se quiere convertir a un formato JSON seguro.
-
-    Devuelve:
-        El valor calculado por la funcion.
-    """
-    if isinstance(value, (np.integer,)):
-        return int(value)
-    if isinstance(value, (np.floating,)):
-        number = float(value)
-        if np.isnan(number):
-            return None
-        return number
-    if pd.isna(value):
-        return None
-    return value
-
-
-def _guardar_json(path: Path, payload: Any) -> None:
-    """Escribe un JSON con una indentacion legible.
-
-    Recibe:
-        path: Ruta del fichero que se quiere escribir o leer.
-        payload: Contenido que se quiere guardar en formato JSON.
-
-    Devuelve:
-        No devuelve ningun valor.
-    """
-    with open(path, "w", encoding="utf-8") as file:
-        json.dump(payload, file, indent=2, ensure_ascii=False)
-
-
 def resolver_nombre_modelo() -> str | None:
     """Resuelve el nombre del modelo que se usara para puntuar anomalias.
 
@@ -99,37 +65,37 @@ def resolver_nombre_modelo() -> str | None:
 
     if MODEL_RESULTS_FILE.exists():
         try:
-            metrics = pd.read_csv(MODEL_RESULTS_FILE).sort_values("RMSE")
-            for model_name in metrics["model"].astype(str).tolist():
-                model_path = config.MODELS_DIR / f"{model_name}.joblib"
-                if model_path.exists():
-                    return model_name
+            metricas = pd.read_csv(MODEL_RESULTS_FILE).sort_values("RMSE")
+            for nombre_modelo in metricas["model"].astype(str).tolist():
+                ruta_modelo = config.MODELS_DIR / f"{nombre_modelo}.joblib"
+                if ruta_modelo.exists():
+                    return nombre_modelo
         except Exception as error:
             print(f"Could not read model_results.csv, fallback to first available model: {error}")
 
-    model_paths = sorted(path for path in config.MODELS_DIR.glob("*.joblib") if path.stem != "linear_scaler")
-    if not model_paths:
+    rutas_modelo = sorted(ruta for ruta in config.MODELS_DIR.glob("*.joblib") if ruta.stem != "linear_scaler")
+    if not rutas_modelo:
         return None
-    return model_paths[0].stem
+    return rutas_modelo[0].stem
 
 
-def cargar_modelo(model_name: str) -> Any | None:
+def cargar_modelo(nombre_modelo: str) -> Any | None:
     """Carga desde disco un artefacto de modelo sklearn ya entrenado.
 
     Recibe:
-        model_name: Nombre del modelo que se quiere usar.
+        nombre_modelo: Nombre del modelo que se quiere usar.
 
     Devuelve:
         El valor calculado por la funcion o `None` si no hay resultado.
     """
-    model_path = config.MODELS_DIR / f"{model_name}.joblib"
-    if not model_path.exists():
-        print(f"Model file not found: {model_path}")
+    ruta_modelo = config.MODELS_DIR / f"{nombre_modelo}.joblib"
+    if not ruta_modelo.exists():
+        print(f"Model file not found: {ruta_modelo}")
         return None
     try:
-        return joblib.load(model_path)
+        return joblib.load(ruta_modelo)
     except Exception as error:
-        print(f"Could not load model artifact {model_path}: {error}")
+        print(f"Could not load model artifact {ruta_modelo}: {error}")
         return None
 
 
@@ -144,131 +110,112 @@ def cargar_o_crear_vueltas_division() -> tuple[list[str], list[str], str]:
     """
     if SPLIT_INFO_FILE.exists():
         try:
-            with open(SPLIT_INFO_FILE, "r", encoding="utf-8") as file:
-                split_info = json.load(file)
+            with open(SPLIT_INFO_FILE, "r", encoding="utf-8") as archivo:
+                informacion_division = json.load(archivo)
 
-            saved_train_years = split_info.get("train_years")
-            if TRAIN_YEARS and saved_train_years and list(TRAIN_YEARS) != list(saved_train_years):
+            anos_entrenamiento_guardados = informacion_division.get("train_years")
+            if TRAIN_YEARS and anos_entrenamiento_guardados and list(TRAIN_YEARS) != list(anos_entrenamiento_guardados):
                 raise ValueError("Saved split years do not match current TRAIN_YEARS.")
 
-            train_laps = split_info.get("sampled_train_laps") or split_info.get("train_laps", [])
-            test_laps = split_info.get("sampled_test_laps") or split_info.get("test_laps", [])
+            vueltas_train = informacion_division.get("sampled_train_laps") or informacion_division.get("train_laps", [])
+            vueltas_test = informacion_division.get("sampled_test_laps") or informacion_division.get("test_laps", [])
 
-            valid_train_laps = list(dict.fromkeys(str(lap_uid) for lap_uid in train_laps))
-            valid_test_laps = list(dict.fromkeys(str(lap_uid) for lap_uid in test_laps))
+            vueltas_train_validas = list(dict.fromkeys(str(lap_uid) for lap_uid in vueltas_train))
+            vueltas_test_validas = list(dict.fromkeys(str(lap_uid) for lap_uid in vueltas_test))
 
-            if "sampled_train_laps" not in split_info and TRAIN_MAX_ROWS is not None:
-                train_metadata = cargar_metadatos_division(valid_train_laps)
-                valid_train_laps, _ = muestrear_vueltas_por_ano(train_metadata, TRAIN_MAX_ROWS, "train")
+            if "sampled_train_laps" not in informacion_division and TRAIN_MAX_ROWS is not None:
+                metadatos_train = cargar_metadatos_division(vueltas_train_validas)
+                vueltas_train_validas, _ = muestrear_vueltas_por_ano(metadatos_train, TRAIN_MAX_ROWS, "train")
 
-            if "sampled_test_laps" not in split_info and TEST_MAX_ROWS is not None:
-                test_metadata = cargar_metadatos_division(valid_test_laps)
-                valid_test_laps, _ = muestrear_vueltas_por_ano(test_metadata, TEST_MAX_ROWS, "test")
+            if "sampled_test_laps" not in informacion_division and TEST_MAX_ROWS is not None:
+                metadatos_test = cargar_metadatos_division(vueltas_test_validas)
+                vueltas_test_validas, _ = muestrear_vueltas_por_ano(metadatos_test, TEST_MAX_ROWS, "test")
 
-            if valid_train_laps and valid_test_laps:
-                return valid_train_laps, valid_test_laps, "saved_split"
+            if vueltas_train_validas and vueltas_test_validas:
+                return vueltas_train_validas, vueltas_test_validas, "saved_split"
 
             print("Saved split file exists but does not match current dataset. Rebuilding split.")
         except Exception as error:
             print(f"Could not read split info. Rebuilding split: {error}")
 
-    lap_ids = pd.read_parquet(
+    identificadores_vuelta = pd.read_parquet(
         FINAL_DATASET_FILE,
         columns=["LapUID"],
         filters=obtener_filtros_dataset(),
     )["LapUID"].drop_duplicates()
 
-    lap_count = len(lap_ids)
-    if lap_count < 2:
+    numero_vueltas = len(identificadores_vuelta)
+    if numero_vueltas < 2:
         raise ValueError("At least 2 different LapUID values are required for anomaly detection.")
 
-    test_lap_count = max(1, int(round(lap_count * config.TEST_LAP_RATIO)))
-    test_lap_count = min(test_lap_count, lap_count - 1)
+    numero_vueltas_test = max(1, int(round(numero_vueltas * config.TEST_LAP_RATIO)))
+    numero_vueltas_test = min(numero_vueltas_test, numero_vueltas - 1)
 
-    train_laps, test_laps = train_test_split(
-        lap_ids,
-        test_size=test_lap_count,
+    vueltas_train, vueltas_test = train_test_split(
+        identificadores_vuelta,
+        test_size=numero_vueltas_test,
         random_state=config.RANDOM_STATE,
         shuffle=True,
     )
 
-    split_info = {
-        "train_laps": sorted(train_laps.tolist()),
-        "test_laps": sorted(test_laps.tolist()),
-        "train_lap_count": int(len(train_laps)),
-        "test_lap_count": int(len(test_laps)),
+    informacion_division = {
+        "train_laps": sorted(vueltas_train.tolist()),
+        "test_laps": sorted(vueltas_test.tolist()),
+        "train_lap_count": int(len(vueltas_train)),
+        "test_lap_count": int(len(vueltas_test)),
         "split_method": "train_test_split",
         "train_years": list(TRAIN_YEARS) if TRAIN_YEARS else None,
     }
-    _guardar_json(SPLIT_INFO_FILE, split_info)
+    guardar_json(SPLIT_INFO_FILE, informacion_division)
 
-    return sorted(train_laps.tolist()), sorted(test_laps.tolist()), "train_test_split"
+    return sorted(vueltas_train.tolist()), sorted(vueltas_test.tolist()), "train_test_split"
 
 
 def construir_entradas_modelo(
-    train_data: pd.DataFrame,
-    test_data: pd.DataFrame,
+    datos_train: pd.DataFrame,
+    datos_test: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, pd.DataFrame, pd.DataFrame]:
     """Construye matrices train/test y metadatos con supuestos minimos.
 
     Recibe:
-        train_data: DataFrame del subconjunto de entrenamiento.
-        test_data: DataFrame del subconjunto de test.
+        datos_train: DataFrame del subconjunto de entrenamiento.
+        datos_test: DataFrame del subconjunto de test.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    drop_columns = ["LapUID", config.TARGET_COLUMN]
-    train_features = train_data.drop(columns=[col for col in drop_columns if col in train_data.columns])
-    test_features = test_data.drop(columns=[col for col in drop_columns if col in test_data.columns])
+    columnas_descartadas = ["LapUID", config.TARGET_COLUMN]
+    variables_train = datos_train.drop(columns=[col for col in columnas_descartadas if col in datos_train.columns])
+    variables_test = datos_test.drop(columns=[col for col in columnas_descartadas if col in datos_test.columns])
 
-    y_train = train_data[config.TARGET_COLUMN].astype("float32")
-    y_test = test_data[config.TARGET_COLUMN].astype("float32")
+    objetivo_train = datos_train[config.TARGET_COLUMN].astype("float32")
+    objetivo_test = datos_test[config.TARGET_COLUMN].astype("float32")
 
-    use_categorical = [col for col in CATEGORICAL_COLUMNS if col in train_features.columns]
+    columnas_categoricas = [col for col in CATEGORICAL_COLUMNS if col in variables_train.columns]
 
-    for column_name in use_categorical:
-        train_values = train_features[column_name].astype("string").fillna("Unknown")
-        test_values = test_features[column_name].astype("string").fillna("Unknown")
-        categories = pd.Index(train_values.unique()).union(pd.Index(test_values.unique()))
+    for nombre_columna in columnas_categoricas:
+        valores_train = variables_train[nombre_columna].astype("string").fillna("Unknown")
+        valores_test = variables_test[nombre_columna].astype("string").fillna("Unknown")
+        categorias = pd.Index(valores_train.unique()).union(pd.Index(valores_test.unique()))
 
-        train_features[column_name] = pd.Categorical(train_values, categories=categories)
-        test_features[column_name] = pd.Categorical(test_values, categories=categories)
+        variables_train[nombre_columna] = pd.Categorical(valores_train, categories=categorias)
+        variables_test[nombre_columna] = pd.Categorical(valores_test, categories=categorias)
 
-    train_features = pd.get_dummies(train_features, columns=use_categorical, drop_first=False, dtype=np.int8)
-    test_features = pd.get_dummies(test_features, columns=use_categorical, drop_first=False, dtype=np.int8)
-    test_features = test_features.reindex(columns=train_features.columns, fill_value=0)
+    variables_train = pd.get_dummies(variables_train, columns=columnas_categoricas, drop_first=False, dtype=np.int8)
+    variables_test = pd.get_dummies(variables_test, columns=columnas_categoricas, drop_first=False, dtype=np.int8)
+    variables_test = variables_test.reindex(columns=variables_train.columns, fill_value=0)
 
-    metadata_cols = ["Year", "GP", "Driver", "LapUID", "LapNumber", "SampleInLap"]
-
-    def build_info_frame(data: pd.DataFrame) -> pd.DataFrame:
-        """Implementa la logica de `build_info_frame`.
-
-        Recibe:
-            data: DataFrame con los datos que se quieren procesar.
-
-        Devuelve:
-            Un `DataFrame` con el resultado de la operacion.
-        """
-        info = pd.DataFrame(index=data.index)
-        for col in metadata_cols:
-            if col in data.columns:
-                info[col] = data[col]
-            else:
-                info[col] = np.nan
-        info["RowIndex"] = data.index
-        return info.reset_index(drop=True)
-
-    train_info = build_info_frame(train_data)
-    test_info = build_info_frame(test_data)
+    columnas_metadatos = ["Year", "GP", "Driver", "LapUID", "LapNumber", "SampleInLap"]
+    informacion_train = construir_tabla_informacion(datos_train, columnas_metadatos)
+    informacion_test = construir_tabla_informacion(datos_test, columnas_metadatos)
 
     return (
-        train_features,
-        test_features,
-        y_train.reset_index(drop=True),
-        y_test.reset_index(drop=True),
-        train_info,
-        test_info,
+        variables_train,
+        variables_test,
+        objetivo_train.reset_index(drop=True),
+        objetivo_test.reset_index(drop=True),
+        informacion_train,
+        informacion_test,
     )
 
 
@@ -436,13 +383,13 @@ def detectar_eventos_drift(test_scores: pd.DataFrame) -> list[dict[str, Any]]:
                 event = {
                     "detector": detector_name,
                     "stream_index": int(stream_index),
-                    "RowIndex": _a_valor_json(row.get("RowIndex")),
-                    "Year": _a_valor_json(row.get("Year")),
-                    "GP": _a_valor_json(row.get("GP")),
-                    "Driver": _a_valor_json(row.get("Driver")),
-                    "LapUID": _a_valor_json(row.get("LapUID")),
-                    "SampleInLap": _a_valor_json(row.get("SampleInLap")),
-                    "anomaly_score": _a_valor_json(row.get("anomaly_score")),
+                    "RowIndex": a_valor_json(row.get("RowIndex")),
+                    "Year": a_valor_json(row.get("Year")),
+                    "GP": a_valor_json(row.get("GP")),
+                    "Driver": a_valor_json(row.get("Driver")),
+                    "LapUID": a_valor_json(row.get("LapUID")),
+                    "SampleInLap": a_valor_json(row.get("SampleInLap")),
+                    "anomaly_score": a_valor_json(row.get("anomaly_score")),
                 }
                 events.append(event)
 
@@ -593,7 +540,7 @@ def ejecutar_deteccion_anomalias() -> None:
     drift_events = detectar_eventos_drift(ordered_test_scores)
 
     all_scores.to_parquet(ANOMALY_SCORES_FILE, index=False)
-    _guardar_json(DRIFT_EVENTS_FILE, drift_events)
+    guardar_json(DRIFT_EVENTS_FILE, drift_events)
 
     thresholds_payload = {
         "model_name": model_name,
@@ -605,7 +552,7 @@ def ejecutar_deteccion_anomalias() -> None:
         "train_samples": int(len(train_results)),
         "test_samples": int(len(test_results)),
     }
-    _guardar_json(THRESHOLDS_FILE, thresholds_payload)
+    guardar_json(THRESHOLDS_FILE, thresholds_payload)
 
     guardar_tablas_resumen(ordered_test_scores)
 
@@ -634,7 +581,7 @@ def ejecutar_deteccion_anomalias() -> None:
             "gp_summary": str(GP_SUMMARY_FILE),
         },
     }
-    _guardar_json(SUMMARY_FILE, summary_payload)
+    guardar_json(SUMMARY_FILE, summary_payload)
 
     print(f"Model used: {model_name}")
     print(f"Threshold: {threshold:.6f}")

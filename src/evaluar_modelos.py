@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 from src import config
-from src.utils import imprimir_fase
+from src.utils_rutas import imprimir_fase
 
 
 METRICS_CSV_FILE = config.ARTIFACTS_DIR / "model_results.csv"

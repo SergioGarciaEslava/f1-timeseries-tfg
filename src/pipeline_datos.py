@@ -38,136 +38,136 @@ TELEMETRY_COLUMNS = [
 ]
 
 
-def es_vuelta_limpia(lap_row: pd.Series, clean_track_status: str) -> bool:
+def es_vuelta_limpia(fila_vuelta: pd.Series, estado_pista_limpio: str) -> bool:
     """Comprueba si una vuelta cumple las reglas de limpieza del proyecto.
 
     Recibe:
-        lap_row: Fila con los metadatos de una vuelta.
-        clean_track_status: Cadena de texto asociada a `clean_track_status`.
+        fila_vuelta: Fila con los metadatos de una vuelta.
+        estado_pista_limpio: Estado de pista que se considera valido para una vuelta limpia.
 
     Devuelve:
         Un valor booleano con el resultado.
     """
-    is_accurate = bool(lap_row.get("IsAccurate", True))
-    has_no_pit = pd.isna(lap_row.get("PitInTime")) and pd.isna(lap_row.get("PitOutTime"))
-    is_not_deleted = not bool(lap_row.get("Deleted", False))
-    track_status = str(lap_row.get("TrackStatus", clean_track_status))
-    has_green_flag = track_status == str(clean_track_status)
+    es_precisa = bool(fila_vuelta.get("IsAccurate", True))
+    no_tiene_pit = pd.isna(fila_vuelta.get("PitInTime")) and pd.isna(fila_vuelta.get("PitOutTime"))
+    no_esta_borrada = not bool(fila_vuelta.get("Deleted", False))
+    estado_pista = str(fila_vuelta.get("TrackStatus", estado_pista_limpio))
+    tiene_bandera_verde = estado_pista == str(estado_pista_limpio)
 
-    return is_accurate and has_no_pit and is_not_deleted and has_green_flag
+    return es_precisa and no_tiene_pit and no_esta_borrada and tiene_bandera_verde
 
 
-def unir_meteorologia_en_vuelta(lap_data: pd.DataFrame, weather_data: pd.DataFrame) -> pd.DataFrame:
+def unir_meteorologia_en_vuelta(datos_vuelta: pd.DataFrame, datos_meteorologia: pd.DataFrame) -> pd.DataFrame:
     """Anade a cada fila la muestra meteorologica anterior mas cercana.
 
     Recibe:
-        lap_data: DataFrame con las muestras de una vuelta.
-        weather_data: DataFrame con las muestras meteorologicas de la sesion.
+        datos_vuelta: DataFrame con las muestras de una vuelta.
+        datos_meteorologia: DataFrame con las muestras meteorologicas de la sesion.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    if weather_data.empty:
-        return lap_data
+    if datos_meteorologia.empty:
+        return datos_vuelta
 
-    available_weather_columns = [column for column in WEATHER_COLUMNS if column in weather_data.columns]
-    if "Time" not in available_weather_columns:
-        return lap_data
+    columnas_meteorologicas = [columna for columna in WEATHER_COLUMNS if columna in datos_meteorologia.columns]
+    if "Time" not in columnas_meteorologicas:
+        return datos_vuelta
 
-    lap_data_sorted = lap_data.sort_values("Time").copy()
-    weather_data_sorted = weather_data[available_weather_columns].sort_values("Time").copy()
-    return pd.merge_asof(lap_data_sorted, weather_data_sorted, on="Time", direction="backward")
+    datos_vuelta_ordenados = datos_vuelta.sort_values("Time").copy()
+    datos_meteorologia_ordenados = datos_meteorologia[columnas_meteorologicas].sort_values("Time").copy()
+    return pd.merge_asof(datos_vuelta_ordenados, datos_meteorologia_ordenados, on="Time", direction="backward")
 
 
-def anadir_columna_objetivo(lap_data: pd.DataFrame, sample_rate_hz: int, target_seconds: int) -> pd.DataFrame:
+def anadir_columna_objetivo(datos_vuelta: pd.DataFrame, sample_rate_hz: int, target_seconds: int) -> pd.DataFrame:
     """Anade y_delta_d_1s como distancia recorrida en los siguientes segundos.
 
     Recibe:
-        lap_data: DataFrame con las muestras de una vuelta.
+        datos_vuelta: DataFrame con las muestras de una vuelta.
         sample_rate_hz: Frecuencia de muestreo expresada en hercios.
         target_seconds: Numero de segundos hacia delante usados para el objetivo.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    rows_ahead = int(sample_rate_hz * target_seconds)
-    data_with_target = lap_data.copy()
-    data_with_target["y_delta_d_1s"] = (
-        data_with_target["Distance"].shift(-rows_ahead) - data_with_target["Distance"]
+    filas_hacia_delante = int(sample_rate_hz * target_seconds)
+    datos_con_objetivo = datos_vuelta.copy()
+    datos_con_objetivo["y_delta_d_1s"] = (
+        datos_con_objetivo["Distance"].shift(-filas_hacia_delante) - datos_con_objetivo["Distance"]
     )
-    return data_with_target
+    return datos_con_objetivo
 
 
-def anadir_variables_fisicas(lap_data: pd.DataFrame, sample_rate_hz: int) -> pd.DataFrame:
+def anadir_variables_fisicas(datos_vuelta: pd.DataFrame, sample_rate_hz: int) -> pd.DataFrame:
     """Anade variables fisicas simples a partir de velocidad y trayectoria.
 
     Recibe:
-        lap_data: DataFrame con las muestras de una vuelta.
+        datos_vuelta: DataFrame con las muestras de una vuelta.
         sample_rate_hz: Frecuencia de muestreo expresada en hercios.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    data_with_features = lap_data.copy()
+    datos_con_variables = datos_vuelta.copy()
 
-    speed_meters_per_second = data_with_features["Speed"] / 3.6
-    data_with_features["Acceleration"] = speed_meters_per_second.diff() * sample_rate_hz
+    velocidad_metros_segundo = datos_con_variables["Speed"] / 3.6
+    datos_con_variables["Acceleration"] = velocidad_metros_segundo.diff() * sample_rate_hz
 
-    delta_x = data_with_features["X"].diff()
-    delta_y = data_with_features["Y"].diff()
-    angle = np.arctan2(delta_y, delta_x)
-    data_with_features["AngleChange"] = angle.diff().abs()
+    delta_x = datos_con_variables["X"].diff()
+    delta_y = datos_con_variables["Y"].diff()
+    angulo = np.arctan2(delta_y, delta_x)
+    datos_con_variables["AngleChange"] = angulo.diff().abs()
 
-    data_with_features["Acceleration"] = data_with_features["Acceleration"].fillna(0.0)
-    data_with_features["AngleChange"] = data_with_features["AngleChange"].fillna(0.0)
-    return data_with_features
+    datos_con_variables["Acceleration"] = datos_con_variables["Acceleration"].fillna(0.0)
+    datos_con_variables["AngleChange"] = datos_con_variables["AngleChange"].fillna(0.0)
+    return datos_con_variables
 
 
 def anadir_variables_ventana_movil(
-    lap_data: pd.DataFrame,
+    datos_vuelta: pd.DataFrame,
     sample_rate_hz: int,
     window_seconds: int,
 ) -> pd.DataFrame:
     """Anade estadisticos rolling para resumir el contexto reciente.
 
     Recibe:
-        lap_data: DataFrame con las muestras de una vuelta.
+        datos_vuelta: DataFrame con las muestras de una vuelta.
         sample_rate_hz: Frecuencia de muestreo expresada en hercios.
         window_seconds: Tamano de la ventana temporal en segundos.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    data_with_rolling = lap_data.copy()
-    window_size = int(sample_rate_hz * window_seconds)
+    datos_con_ventana = datos_vuelta.copy()
+    tamano_ventana = int(sample_rate_hz * window_seconds)
 
-    continuous_signals = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"]
-    discrete_signals = ["Brake", "DRS", "nGear"]
+    senales_continuas = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"]
+    senales_discretas = ["Brake", "DRS", "nGear"]
 
-    for signal_name in continuous_signals:
-        if signal_name not in data_with_rolling.columns:
+    for nombre_senal in senales_continuas:
+        if nombre_senal not in datos_con_ventana.columns:
             continue
 
-        rolling_window = data_with_rolling[signal_name].rolling(
-            window=window_size,
-            min_periods=window_size,
+        ventana_movil = datos_con_ventana[nombre_senal].rolling(
+            window=tamano_ventana,
+            min_periods=tamano_ventana,
         )
-        data_with_rolling[f"{signal_name}_mean"] = rolling_window.mean()
-        data_with_rolling[f"{signal_name}_std"] = rolling_window.std()
-        data_with_rolling[f"{signal_name}_min"] = rolling_window.min()
-        data_with_rolling[f"{signal_name}_max"] = rolling_window.max()
+        datos_con_ventana[f"{nombre_senal}_mean"] = ventana_movil.mean()
+        datos_con_ventana[f"{nombre_senal}_std"] = ventana_movil.std()
+        datos_con_ventana[f"{nombre_senal}_min"] = ventana_movil.min()
+        datos_con_ventana[f"{nombre_senal}_max"] = ventana_movil.max()
 
-    for signal_name in discrete_signals:
-        if signal_name not in data_with_rolling.columns:
+    for nombre_senal in senales_discretas:
+        if nombre_senal not in datos_con_ventana.columns:
             continue
 
-        rolling_window = data_with_rolling[signal_name].rolling(
-            window=window_size,
-            min_periods=window_size,
+        ventana_movil = datos_con_ventana[nombre_senal].rolling(
+            window=tamano_ventana,
+            min_periods=tamano_ventana,
         )
-        data_with_rolling[f"{signal_name}_mean"] = rolling_window.mean()
+        datos_con_ventana[f"{nombre_senal}_mean"] = ventana_movil.mean()
 
-    return data_with_rolling.ffill().fillna(0)
+    return datos_con_ventana.ffill().fillna(0)
 
 
 def obtener_columnas_entrada_tsfel(lap_data: pd.DataFrame) -> list[str]:

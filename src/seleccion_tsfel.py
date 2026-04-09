@@ -10,8 +10,8 @@ import tsfel
 from sklearn.feature_selection import mutual_info_regression
 
 from src import config
-from src.data_pipeline import extraer_variables_tsfel_por_vuelta
-from src.utils import imprimir_fase
+from src.pipeline_datos import extraer_variables_tsfel_por_vuelta
+from src.utils_rutas import imprimir_fase
 
 
 BASE_DATASET_FILE = config.INTERIM_DATA_DIR / "base_dataset.parquet"
@@ -20,78 +20,81 @@ SELECTED_FEATURES_FILE = config.FEATURE_SELECTION_DIR / "selected_tsfel_features
 SUMMARY_FILE = config.FEATURE_SELECTION_DIR / "feature_selection_summary.json"
 
 
-def muestrear_vueltas(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
+def muestrear_vueltas(datos_base: pd.DataFrame, max_laps: int) -> pd.DataFrame:
     """Toma una muestra aleatoria controlada de vueltas para limitar el uso de RAM.
 
     Recibe:
-        base_data: DataFrame base sobre el que se hace el muestreo.
+        datos_base: DataFrame base sobre el que se hace el muestreo.
         max_laps: Numero maximo de vueltas que se quiere conservar.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    lap_ids = base_data["LapUID"].drop_duplicates()
+    identificadores_vuelta = datos_base["LapUID"].drop_duplicates()
 
-    if len(lap_ids) <= max_laps:
-        selected_laps = lap_ids
+    if len(identificadores_vuelta) <= max_laps:
+        vueltas_seleccionadas = identificadores_vuelta
     else:
-        selected_laps = lap_ids.sample(max_laps, random_state=config.RANDOM_STATE)
+        vueltas_seleccionadas = identificadores_vuelta.sample(max_laps, random_state=config.RANDOM_STATE)
 
-    return base_data[base_data["LapUID"].isin(selected_laps)].copy()
+    return datos_base[datos_base["LapUID"].isin(vueltas_seleccionadas)].copy()
 
 
-def construir_matriz_tsfel(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+def construir_matriz_tsfel(datos_muestra: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     """Extrae variables TSFEL vuelta a vuelta y devuelve matriz de variables y target.
 
     Recibe:
-        sample_data: DataFrame muestreado para la seleccion de variables.
+        datos_muestra: DataFrame muestreado para la seleccion de variables.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    tsfel_cfg = tsfel.get_features_by_domain("statistical")
+    configuracion_tsfel = tsfel.get_features_by_domain("statistical")
 
-    feature_chunks: list[pd.DataFrame] = []
-    target_chunks: list[pd.Series] = []
+    bloques_variables: list[pd.DataFrame] = []
+    bloques_objetivo: list[pd.Series] = []
 
-    total_laps = sample_data["LapUID"].nunique()
-    for idx, (lap_uid, lap_data) in enumerate(sample_data.groupby("LapUID", sort=False), start=1):
-        lap_data = lap_data.sort_values("SampleInLap")
+    total_vueltas = datos_muestra["LapUID"].nunique()
+    for indice, (identificador_vuelta, datos_vuelta) in enumerate(
+        datos_muestra.groupby("LapUID", sort=False),
+        start=1,
+    ):
+        datos_vuelta = datos_vuelta.sort_values("SampleInLap")
 
         try:
-            tsfel_data = extraer_variables_tsfel_por_vuelta(
-                lap_data,
+            variables_tsfel = extraer_variables_tsfel_por_vuelta(
+                datos_vuelta,
                 selected_features=None,
-                feature_config=tsfel_cfg,
+                feature_config=configuracion_tsfel,
             )
         except Exception as error:
-            print(f"  Lap {lap_uid} skipped in phase 3 (TSFEL error: {error})")
+            print(f"  Lap {identificador_vuelta} skipped in phase 3 (TSFEL error: {error})")
             continue
 
-        if tsfel_data.empty:
+        if variables_tsfel.empty:
             continue
 
-        y = lap_data.loc[tsfel_data.index, config.TARGET_COLUMN]
-        valid_mask = y.notna()
+        objetivo_vuelta = datos_vuelta.loc[variables_tsfel.index, config.TARGET_COLUMN]
+        mascara_valida = objetivo_vuelta.notna()
 
-        tsfel_data = tsfel_data.loc[valid_mask]
-        y = y.loc[valid_mask]
+        variables_tsfel = variables_tsfel.loc[mascara_valida]
+        objetivo_vuelta = objetivo_vuelta.loc[mascara_valida]
 
-        if tsfel_data.empty:
+        if variables_tsfel.empty:
             continue
 
-        feature_chunks.append(tsfel_data)
-        target_chunks.append(y)
+        bloques_variables.append(variables_tsfel)
+        bloques_objetivo.append(objetivo_vuelta)
 
-        if idx % 20 == 0 or idx == total_laps:
-            print(f"  TSFEL laps processed: {idx}/{total_laps}")
+        if indice % 20 == 0 or indice == total_vueltas:
+            print(f"  TSFEL laps processed: {indice}/{total_vueltas}")
 
-    if not feature_chunks:
+    if not bloques_variables:
         return pd.DataFrame(), pd.Series(dtype=float)
 
-    features = pd.concat(feature_chunks, axis=0)
-    target = pd.concat(target_chunks, axis=0)
-    return features, target
+    matriz_variables = pd.concat(bloques_variables, axis=0)
+    serie_objetivo = pd.concat(bloques_objetivo, axis=0)
+    return matriz_variables, serie_objetivo
 
 
 def limpiar_matriz_variables(features: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
