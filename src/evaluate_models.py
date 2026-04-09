@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 from src import config
-from src.utils import print_phase
+from src.utils import imprimir_fase
 
 
 METRICS_CSV_FILE = config.ARTIFACTS_DIR / "model_results.csv"
@@ -18,8 +18,15 @@ SCATTER_PLOT_FILE = config.EVALUATION_DIR / "real_vs_predicted.png"
 RESIDUAL_PLOT_FILE = config.EVALUATION_DIR / "residuals_histogram.png"
 
 
-def make_metrics_plot(metrics: pd.DataFrame) -> None:
-    """Crea graficos de barras simples para MAE, RMSE y R2."""
+def crear_grafico_metricas(metrics: pd.DataFrame) -> None:
+    """Crea graficos de barras simples para MAE, RMSE y R2.
+
+    Recibe:
+        metrics: Tabla con metricas agregadas por modelo.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
     fig, axes = plt.subplots(1, 3, figsize=(15, 4))
 
     sns.barplot(
@@ -63,8 +70,15 @@ def make_metrics_plot(metrics: pd.DataFrame) -> None:
     plt.close()
 
 
-def make_scatter_plot(predictions: pd.DataFrame) -> None:
-    """Crea un scatter real frente a predicho para cada modelo."""
+def crear_grafico_dispersion(predictions: pd.DataFrame) -> None:
+    """Crea un scatter real frente a predicho para cada modelo.
+
+    Recibe:
+        predictions: Tabla con predicciones y valores reales.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
     pred_columns = [col for col in predictions.columns if col.startswith("y_pred_")]
     n_models = len(pred_columns)
     if n_models == 0:
@@ -90,8 +104,15 @@ def make_scatter_plot(predictions: pd.DataFrame) -> None:
     plt.close()
 
 
-def make_residual_plot(predictions: pd.DataFrame) -> None:
-    """Crea histogramas de residuos para todos los modelos."""
+def crear_grafico_residuos(predictions: pd.DataFrame) -> None:
+    """Crea histogramas de residuos para todos los modelos.
+
+    Recibe:
+        predictions: Tabla con predicciones y valores reales.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
     residual_data = []
 
     for pred_col in [col for col in predictions.columns if col.startswith("y_pred_")]:
@@ -127,9 +148,16 @@ def make_residual_plot(predictions: pd.DataFrame) -> None:
     plt.close()
 
 
-def run_evaluation() -> None:
-    """Genera salidas de evaluacion offline a partir de los artefactos guardados."""
-    print_phase("PHASE 6 - OFFLINE EVALUATION")
+def ejecutar_evaluacion() -> None:
+    """Genera salidas de evaluacion offline a partir de los artefactos guardados.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
+    imprimir_fase("PHASE 6 - OFFLINE EVALUATION")
 
     if not METRICS_CSV_FILE.exists() or not PREDICTIONS_FILE.exists():
         print("Missing model results or prediction file. Run training first.")
@@ -140,9 +168,9 @@ def run_evaluation() -> None:
 
     metrics.to_csv(SUMMARY_TABLE_FILE, index=False)
 
-    make_metrics_plot(metrics)
-    make_scatter_plot(predictions)
-    make_residual_plot(predictions)
+    crear_grafico_metricas(metrics)
+    crear_grafico_dispersion(predictions)
+    crear_grafico_residuos(predictions)
 
     print(f"Saved table: {SUMMARY_TABLE_FILE}")
     print(f"Saved plot: {METRICS_PLOT_FILE}")
@@ -151,4 +179,4 @@ def run_evaluation() -> None:
 
 
 if __name__ == "__main__":
-    run_evaluation()
+    ejecutar_evaluacion()

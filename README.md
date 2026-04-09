@@ -57,11 +57,8 @@ f1-timeseries-tfg/
 │   ├── data_pipeline.py
 │   ├── extract_data.py
 │   ├── build_dataset.py
-│   ├── build_base_dataset.py
-│   ├── build_final_dataset.py
 │   ├── feature_selection_tsfel.py
 │   ├── train_baseline.py
-│   ├── training.py
 │   ├── evaluate_models.py
 │   ├── detect_anomalies.py
 │   └── inspect_anomalies.py
@@ -81,9 +78,9 @@ f1-timeseries-tfg/
 
 ```mermaid
 flowchart TD
-    A[Phase 1: extract_data.py] --> B[Phase 2: build_base_dataset]
+    A[Phase 1: extract_data.py] --> B[Phase 2: build_dataset.py]
     B --> C[Phase 3: feature_selection_tsfel.py]
-    C --> D[Phase 4: build_final_dataset]
+    C --> D[Phase 4: build_dataset.py]
     D --> E[Phase 5: train_baseline.py]
     E --> F[Phase 6: evaluate_models.py]
     F --> G[Phase 7: detect_anomalies.py]
@@ -98,20 +95,13 @@ flowchart TD
   - Extrae telemetría a 1 Hz.
   - Guarda parquet en `data/raw/`.
 
-- `src/build_base_dataset.py`
-  - Fase 2 explícita.
-  - Construye dataset base (`data/interim/base_dataset.parquet`) con:
+- `src/build_dataset.py`
+  - Reúne la lógica de la fase 2 y la fase 4.
+  - Construye el dataset base (`data/interim/base_dataset.parquet`) con:
     - target `y_delta_d_1s`,
     - features físicas,
     - rolling features.
-
-- `src/build_final_dataset.py`
-  - Fase 4 explícita.
-  - Construye dataset final (`data/processed/final_dataset.parquet`) añadiendo TSFEL por vuelta.
-  - Lee `base_dataset.parquet` por bloques y escribe el resultado final de forma incremental.
-
-- `src/build_dataset.py`
-  - Módulo compartido con la lógica de `build_base_dataset` y `build_final_dataset`.
+  - Construye el dataset final (`data/processed/final_dataset.parquet`) añadiendo TSFEL por vuelta.
   - Incluye lectura incremental de parquet, escritura por lotes y control explícito de memoria para datasets grandes.
 
 - `src/feature_selection_tsfel.py`
@@ -137,6 +127,8 @@ flowchart TD
 
 - `src/detect_anomalies.py`
   - Reutiliza un modelo supervisado ya entrenado.
+  - Reutiliza el mismo split por `LapUID` ya guardado para entrenamiento.
+  - Filtra años y límites de filas si están configurados para no volver a cargar más datos de los que la máquina local soporta.
   - Calcula `anomaly_score = abs(y_true - y_hat)`.
   - Define umbral con cuantíl de residuos en train.
   - Marca anomalías puntuales en test.
@@ -144,11 +136,12 @@ flowchart TD
   - Guarda scores, umbrales, eventos de drift y tablas de resumen.
 
 - `src/inspect_anomalies.py`
-  - Carga `final_dataset.parquet`, `anomaly_scores.parquet` y `anomaly_by_lap.parquet`.
+  - Carga primero `anomaly_scores.parquet` y `anomaly_by_lap.parquet`.
   - Selecciona las vueltas más anómalas.
   - Busca una vuelta de referencia simple:
     - mismo `Driver` y mismo `GP`,
     - si no existe, mismo `Driver` y mismo `Year`.
+  - Solo después lee del `final_dataset.parquet` las `LapUID` necesarias para dibujar las vueltas objetivo y sus referencias.
   - Alinea ambas por `Distance`.
   - Guarda figuras comparativas offline y un CSV resumen de referencias usadas.
 
@@ -160,7 +153,7 @@ flowchart TD
 Durante la construcción de datasets grandes aparecieron varios problemas prácticos de memoria, tiempo de ejecución y robustez de escritura. Estos son los más relevantes y lo que se hizo para mitigarlos.
 
 - **Problema 1: pico de RAM al final de la fase 2**
-  - La implementación inicial de `build_base_dataset()` acumulaba todas las vueltas procesadas en memoria y hacía un `pd.concat(...)` global al final.
+  - La implementación inicial de `construir_dataset_base()` acumulaba todas las vueltas procesadas en memoria y hacía un `pd.concat(...)` global al final.
   - En datasets grandes esto provocaba picos de memoria innecesarios y cierres del entorno.
   - **Solución aplicada**:
     - la fase 2 ahora escribe `base_dataset.parquet` de forma incremental;
@@ -168,7 +161,7 @@ Durante la construcción de datasets grandes aparecieron varios problemas práct
     - el dataset ya no se materializa completo en RAM antes de persistirse.
 
 - **Problema 2: la fase 4 cargaba `base_dataset.parquet` completo**
-  - La primera versión de `build_final_dataset()` hacía `pd.read_parquet(...)` completo sobre el dataset base y luego procesaba todo el contenido.
+  - La primera versión de `construir_dataset_final()` hacía `pd.read_parquet(...)` completo sobre el dataset base y luego procesaba todo el contenido.
   - Con millones de filas esto añadía una carga de memoria muy alta antes incluso de calcular TSFEL.
   - **Solución aplicada**:
     - la fase 4 ahora lee `base_dataset.parquet` por bloques;
@@ -206,6 +199,36 @@ Durante la construcción de datasets grandes aparecieron varios problemas práct
     - antes de extraer TSFEL se filtra la configuración a solo las definiciones realmente necesarias para las features seleccionadas;
     - esto reduce tiempo de cálculo sin cambiar el significado del `final_dataset` cuando ya se trabaja con selección de features.
 
+- **Problema 7: el entrenamiento baseline no cabía en una máquina de 16 GB**
+  - Cargar el `final_dataset.parquet` entero, separar `train/test`, expandir categóricas y entrenar un `RandomForest` grande provocaba cierres del entorno por memoria.
+  - **Solución aplicada**:
+    - `src/train_baseline.py` ya no necesita materializar todo el dataset a la vez;
+    - el split se mantiene por `LapUID`, pero se pueden filtrar años, recortar TSFEL y limitar muestras;
+    - el muestreo se hace por vueltas completas y repartido por `Year`, para no acabar entrenando accidentalmente con un solo año.
+
+- **Problema 8: la fase 7 de anomalías seguía ignorando parte de esos límites**
+  - Aunque entrenamiento ya iba recortado, una versión intermedia de `detect_anomalies.py` volvía a acercarse al dataset completo para reconstruir su propio split y preparar inputs.
+  - **Solución aplicada**:
+    - la fase 7 reutiliza el split de entrenamiento guardado en `train_test_laps.json`;
+    - si existen límites de años o filas, se aplican también al subconjunto usado para anomalías;
+    - esto evita que la detección de anomalías consuma más RAM que el entrenamiento sobre el mismo experimento.
+
+- **Problema 9: la fase 8 sí completaba la fase 7 pero se caía justo después**
+  - El diagnóstico real se hizo comparando timestamps de artefactos y `journalctl`: los ficheros de anomalías sí se escribían, pero `inspect_anomalies.py` seguía cargando `final_dataset.parquet` completo aunque solo dibujase unas pocas vueltas.
+  - **Solución aplicada**:
+    - la fase 8 resuelve primero cuáles son las vueltas anómalas top y sus referencias;
+    - solo entonces lee del parquet base esas `LapUID` concretas y las columnas de telemetría necesarias para los gráficos;
+    - el consumo de RAM pasa a depender del número de vueltas inspeccionadas, no del tamaño entero del dataset final.
+
+- **Problema 10: no todos los cuellos de memoria eran iguales**
+  - Durante las pruebas apareció un error de enfoque: tratar entrenamiento, detección e inspección visual como si tuvieran el mismo perfil de memoria.
+  - **Solución aplicada**:
+    - entrenamiento se estabiliza con split por vuelta, muestreo por años y límites de filas;
+    - detección de anomalías reutiliza ese mismo subconjunto;
+    - inspección visual carga solo las vueltas concretas a representar.
+  - Motivo:
+    - cada fase necesita una mitigación distinta porque no hace el mismo tipo de trabajo ni conserva los mismos objetos en RAM.
+
 ### Estado actual de la mitigación
 
 - La fase 2 persiste el dataset base sin `concat` global final.
@@ -213,6 +236,9 @@ Durante la construcción de datasets grandes aparecieron varios problemas práct
 - La escritura final usa buffering por lotes y fichero temporal seguro.
 - Se han reducido los row groups para evitar nuevos OOM por metadata interna de parquet.
 - El cálculo de TSFEL usa solo las definiciones seleccionadas cuando existe `selected_tsfel_features.json`.
+- El entrenamiento puede filtrarse por años y muestrear vueltas completas para caber en una máquina local.
+- La fase 7 de anomalías ya no necesita más datos que el subconjunto usado en entrenamiento.
+- La fase 8 dejó de cargar el parquet final completo y ahora solo lee las vueltas que va a inspeccionar.
 
 Estas medidas no convierten el pipeline en "barato" computacionalmente, pero sí lo hacen mucho más estable y defendible para trabajar con volúmenes grandes dentro del TFG.
 
@@ -221,7 +247,7 @@ Estas medidas no convierten el pipeline en "barato" computacionalmente, pero sí
 - Phase 1 (`extract_data.py`)
   - `data/raw/*.parquet`
 
-- Phase 2 (`build_base_dataset`)
+- Phase 2 (`construir_dataset_base` en `build_dataset.py`)
   - `data/interim/base_dataset.parquet`
 
 - Phase 3 (`feature_selection_tsfel.py`)
@@ -229,7 +255,7 @@ Estas medidas no convierten el pipeline en "barato" computacionalmente, pero sí
   - `data/artifacts/feature_selection/selected_tsfel_features.json`
   - `data/artifacts/feature_selection/feature_selection_summary.json`
 
-- Phase 4 (`build_final_dataset`)
+- Phase 4 (`construir_dataset_final` en `build_dataset.py`)
   - `data/processed/final_dataset.parquet`
 
 - Phase 5 (`train_baseline.py`)
@@ -276,6 +302,108 @@ Estas medidas no convierten el pipeline en "barato" computacionalmente, pero sí
   - El paquete **River** solo es necesario para detectores de drift (ADWIN/KSWIN/PageHinkley). La detección puntual por residual funciona sin River.
   - Esto permite mantener la fase principal de anomalías simple y ejecutable incluso si no se quiere instalar dependencia extra para drift.
 
+## Qué estamos consiguiendo con la detección de anomalías
+
+La fase 7 no intenta adivinar "la anomalía real" como si existiera una etiqueta oculta perfecta. Lo que hace es ordenar muestras y vueltas según cuánto se apartan del comportamiento que el modelo ha aprendido como normal para el target `y_delta_d_1s`.
+
+Con este enfoque consigues cuatro cosas útiles:
+
+- localizar muestras donde el modelo falla mucho y, por tanto, donde la dinámica observada no encaja bien con el patrón aprendido;
+- agregar esas discrepancias por vuelta, piloto o GP para detectar concentraciones de comportamiento raro;
+- separar eventos puntuales de cambios sostenidos en la serie temporal de scores;
+- llevar después esas vueltas a una inspección visual que te deje una explicación defendible en telemetría.
+
+En términos prácticos, el pipeline te da un ranking de rareza. No te da una verdad absoluta sobre la causa. Te dice dónde merece la pena mirar primero.
+
+## Validez del enfoque y límites
+
+El enfoque es válido para este TFG si lo presentas por lo que es.
+
+Es válido como sistema de cribado y priorización porque:
+
+- usa un modelo supervisado entrenado con el mismo target que después se analiza;
+- calcula el umbral sobre train para evitar leakage;
+- conserva el split por vuelta completa, que reduce fuga de información entre muestras de la misma vuelta;
+- trata el drift como un problema distinto del residual puntual;
+- termina en una inspección visual que conecta score alto con telemetría concreta.
+
+También es defendible metodológicamente porque no mezcla dos preguntas distintas:
+
+- una muestra puede ser anómala porque el residual sea alto;
+- la secuencia puede haber cambiado de régimen aunque ninguna muestra aislada sea extrema.
+
+Aun así, hay límites claros:
+
+- no tienes etiquetas reales de anomalía;
+- el resultado depende del modelo que hayas entrenado y del subconjunto de años y filas que ese modelo haya visto;
+- si cambias el modelo, el target o el tamaño del subconjunto, cambia también el significado práctico del residual;
+- un score alto señala discrepancia con el modelo, no prueba por sí solo un fallo físico, un error de sensor o un incidente de carrera;
+- el drift detectado por ADWIN señala cambio de distribución en la secuencia de scores, no identifica la causa del cambio.
+
+La lectura correcta es esta:
+
+- el sistema es válido para priorizar casos sospechosos y estudiar estabilidad temporal del comportamiento del modelo;
+- no es válido para afirmar que cada evento marcado sea una anomalía "verdadera" en sentido absoluto sin revisión posterior.
+
+## Cómo funciona la fase 7
+
+`detect_anomalies.py` sigue este esquema:
+
+1. reutiliza el split de vueltas de entrenamiento;
+2. carga solo las filas que pertenecen a ese split y a los años configurados;
+3. reconstruye las mismas features que usó el modelo al entrenar;
+4. calcula `y_hat` en train y test;
+5. obtiene el residual absoluto por muestra;
+6. fija un threshold con el cuantíl elegido sobre los residuos de train;
+7. marca anomalías puntuales en test;
+8. ordena temporalmente los scores;
+9. pasa esa secuencia por detectores de drift.
+
+El punto clave es el paso 6. Si pones `ANOMALY_THRESHOLD_QUANTILE = 0.99`, el sistema toma el percentil 99 de los residuos de train como referencia. Luego aplica ese corte sobre test. Por eso la tasa final de anomalías en test no tiene por qué ser exactamente del 1%.
+
+## Cómo funciona el drift
+
+En este proyecto, drift significa que la distribución temporal de `anomaly_score` cambia de forma sostenida. No hablamos de una muestra aislada, sino de una secuencia que deja de comportarse como antes.
+
+La fase 7 ordena los scores con `ANOMALY_TIME_SORT_COLUMNS`. Ese orden importa. Si cambias esas columnas, cambias la secuencia sobre la que trabajan los detectores.
+
+### ADWIN
+
+ADWIN mantiene una ventana adaptativa de valores recientes. Va comparando estadísticas de una parte más antigua de la ventana con otra más reciente. Si detecta una diferencia suficiente, declara drift.
+
+En la práctica:
+
+- `ADWIN_DELTA` controla la sensibilidad estadística;
+- `ADWIN_CLOCK` controla cada cuántas actualizaciones revisa el detector;
+- un `delta` más alto suele volver el detector más sensible;
+- un `delta` más bajo suele volverlo más conservador.
+
+ADWIN encaja bien aquí porque no necesita fijar una ventana temporal rígida de antemano. Eso ayuda cuando la duración efectiva de un episodio anómalo no es constante.
+
+### KSWIN
+
+KSWIN compara una ventana reciente con una submuestra de referencia usando un contraste estadístico tipo Kolmogorov-Smirnov.
+
+Parámetros que lo mueven:
+
+- `KSWIN_ALPHA`
+- `KSWIN_WINDOW_SIZE`
+- `KSWIN_STAT_SIZE`
+
+Tiene sentido cuando quieres un detector explícitamente basado en comparación de ventanas. En esta versión está desactivado porque ADWIN cubre mejor el caso base con menos ajuste manual.
+
+### PageHinkley
+
+PageHinkley vigila cambios acumulados en la media de la secuencia. Funciona bien cuando esperas desplazamientos sostenidos del nivel medio.
+
+Parámetros principales:
+
+- `PAGEHINKLEY_MIN_INSTANCES`
+- `PAGEHINKLEY_DELTA`
+- `PAGEHINKLEY_THRESHOLD`
+
+En esta versión está desactivado porque el objetivo principal no es monitorizar una media estable, sino detectar cambios en la secuencia de scores con un detector más flexible.
+
 ## Configuración simple
 
 Toda la configuración está en **`src/config.py`**.
@@ -315,6 +443,42 @@ Nota:
   - `ANOMALY_USE_KSWIN`, `ANOMALY_USE_PAGEHINKLEY`, `ANOMALY_USE_HALFSPACETREES` (opcionales, desactivados)
 - Fases del pipeline:
   - `RUN_EXTRACT_PHASE`, `RUN_BUILD_BASE_PHASE`, ...
+
+### Configuración que afecta a anomalías aunque no empiece por `ANOMALY_`
+
+No toda la lógica de anomalías está gobernada por flags `ANOMALY_*`. Hay parámetros de entrenamiento y de construcción del split que cambian directamente qué anomalías puedes detectar y cuántas puedes detectar.
+
+- `TARGET_COLUMN`
+  - define qué aprende el modelo y, por tanto, sobre qué se calcula el residual.
+- `TRAIN_YEARS`
+  - limita qué años entran en entrenamiento y en la fase 7.
+- `TRAIN_TSFEL_MAX_FEATURES`
+  - cambia la representación del modelo y puede mover el patrón de residuos.
+- `TRAIN_MAX_ROWS` y `TEST_MAX_ROWS`
+  - limitan cuántas filas y vueltas entran en el experimento.
+- `TEST_LAP_RATIO`
+  - cambia el tamaño relativo de test y, con eso, el volumen sobre el que detectas anomalías.
+- `RANDOM_STATE`
+  - cambia el split reproducible por vueltas.
+- `LINEAR_REGRESSION_USE_SCALING`
+  - afecta al comportamiento de la regresión lineal si ese modelo se usa para puntuar anomalías.
+- `RANDOM_FOREST_N_ESTIMATORS`, `RANDOM_FOREST_MAX_DEPTH`, `RANDOM_FOREST_MAX_SAMPLES`, `RANDOM_FOREST_N_JOBS`
+  - cambian el bosque y, por tanto, sus residuos.
+
+También afectan estos parámetros de la propia fase 7:
+
+- `ANOMALY_MODEL_NAME`
+  - si vale `"best"`, el sistema escoge el mejor modelo guardado por RMSE.
+- `ANOMALY_THRESHOLD_QUANTILE`
+  - controla cuántas muestras quedan por encima del umbral.
+- `ANOMALY_TIME_SORT_COLUMNS`
+  - define el orden de la secuencia para drift.
+- `ANOMALY_TOP_N`
+  - no cambia la detección, pero sí cuántas muestras destacas en la salida.
+- `RUN_ANOMALY_PHASE` y `RUN_INSPECT_ANOMALY_PHASE`
+  - no cambian el criterio, pero sí si ejecutas o no cada fase.
+
+Si quieres detectar más casos, no basta con tocar `ANOMALY_THRESHOLD_QUANTILE`. También influyen el tamaño del test, el modelo elegido y el subconjunto de vueltas que realmente has dejado entrar en el pipeline.
 
 Ejemplo de configuración manual en `src/config.py`:
 
@@ -366,13 +530,13 @@ elif RUN_MODE == "COMPLETO":
 
 ## Ejecución paso a paso (recomendado)
 
-Usa el Python del entorno local:
+Usa el Python del entorno local. Para las fases 2 y 4, activa solo la fase que quieras en `src/config.py` y ejecuta `main.py`, porque ambas viven en `src/build_dataset.py`.
 
 ```bash
 ./.venv/bin/python src/extract_data.py
-./.venv/bin/python src/build_base_dataset.py
+./.venv/bin/python main.py
 ./.venv/bin/python src/feature_selection_tsfel.py
-./.venv/bin/python src/build_final_dataset.py
+./.venv/bin/python main.py
 ./.venv/bin/python src/train_baseline.py
 ./.venv/bin/python src/evaluate_models.py
 ./.venv/bin/python src/detect_anomalies.py
@@ -405,9 +569,9 @@ Con eso se ajustan automáticamente:
 
 Flujo simple de `detect_anomalies.py`:
 
-1. Carga `data/processed/final_dataset.parquet`.
-2. Carga modelo desde `data/artifacts/models/` (`best` por métricas o nombre fijo).
-3. Reutiliza `data/artifacts/train_test_laps.json` (si no existe, crea split por `LapUID`).
+1. Reutiliza `data/artifacts/train_test_laps.json` (si no existe, crea split por `LapUID`).
+2. Lee desde `data/processed/final_dataset.parquet` solo las filas necesarias para ese split y respetando los filtros configurados.
+3. Carga modelo desde `data/artifacts/models/` (`best` por métricas o nombre fijo).
 4. Predice en train/test y calcula residual absoluto.
 5. Obtiene umbral con cuantíl en train.
 6. Marca anomalías en test.
@@ -499,9 +663,9 @@ Este ajuste no modifica el dataset en disco. Solo hace que `src/train_baseline.p
 
 Entradas:
 
-- `data/processed/final_dataset.parquet`
 - `data/artifacts/anomaly/anomaly_scores.parquet`
 - `data/artifacts/anomaly/anomaly_by_lap.parquet`
+- `data/processed/final_dataset.parquet` solo para las `LapUID` que realmente se van a dibujar
 
 Lógica de referencia:
 
@@ -509,6 +673,20 @@ Lógica de referencia:
 - excluye la propia vuelta,
 - ordena por `mean_anomaly_score` ascendente,
 - si no existe, hace fallback a mismo `Driver` y mismo `Year`.
+
+Flujo resumido actual:
+
+1. Carga las tablas ligeras de anomalías.
+2. Selecciona las vueltas top.
+3. Resuelve una vuelta de referencia por cada vuelta objetivo.
+4. Construye el conjunto de `LapUID` necesarias.
+5. Lee del parquet final solo esas vueltas y solo las columnas usadas por las figuras.
+6. Genera plots y resumen.
+
+Motivo del cambio:
+
+- La versión anterior cargaba el `final_dataset.parquet` completo y por eso podía matar VS Code justo después de terminar la fase 7.
+- El cambio no busca "acelerar por gusto", sino evitar un OOM real en una máquina con 16 GB cuando solo se quieren inspeccionar unas pocas vueltas.
 
 Salidas:
 

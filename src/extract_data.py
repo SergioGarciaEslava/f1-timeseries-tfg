@@ -6,18 +6,34 @@ import fastf1
 import pandas as pd
 
 from src import config
-from src.data_pipeline import TELEMETRY_COLUMNS, is_clean_lap, merge_weather_into_lap
-from src.utils import build_lap_uid, ensure_directories, print_phase, safe_name
+from src.data_pipeline import TELEMETRY_COLUMNS, es_vuelta_limpia, unir_meteorologia_en_vuelta
+from src.utils import construir_identificador_vuelta, asegurar_directorios, imprimir_fase, crear_nombre_seguro
 
 
-def _build_resample_rule(sample_rate_hz: int) -> str:
-    """Convierte una frecuencia en Hz en una regla de resample para pandas."""
+def _construir_regla_remuestreo(sample_rate_hz: int) -> str:
+    """Convierte una frecuencia en Hz en una regla de resample para pandas.
+
+    Recibe:
+        sample_rate_hz: Frecuencia de muestreo expresada en hercios.
+
+    Devuelve:
+        Una cadena con el resultado.
+    """
     milliseconds = int(round(1000 / sample_rate_hz))
     return f"{milliseconds}ms"
 
 
-def _normalize_integer_channel(telemetry: pd.DataFrame, column_name: str, dtype: str) -> None:
-    """Normaliza un canal discreto y lo convierte al tipo entero indicado."""
+def _normalizar_canal_entero(telemetry: pd.DataFrame, column_name: str, dtype: str) -> None:
+    """Normaliza un canal discreto y lo convierte al tipo entero indicado.
+
+    Recibe:
+        telemetry: DataFrame con los canales de telemetria a normalizar.
+        column_name: Nombre de la columna o canal que se quiere tratar.
+        dtype: Tipo numerico final que se quiere aplicar al canal.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
     if column_name not in telemetry.columns:
         return
 
@@ -30,15 +46,23 @@ def _normalize_integer_channel(telemetry: pd.DataFrame, column_name: str, dtype:
     )
 
 
-def get_clean_laps_for_driver(session, driver: str):
-    """Devuelve las vueltas limpias disponibles para un piloto en una sesion."""
+def obtener_vueltas_limpias_por_piloto(session, driver: str):
+    """Devuelve las vueltas limpias disponibles para un piloto en una sesion.
+
+    Recibe:
+        session: Sesion de FastF1 que aporta vueltas, telemetria o datos auxiliares.
+        driver: Codigo del piloto que se quiere procesar.
+
+    Devuelve:
+        El resultado calculado por la funcion.
+    """
     driver_laps = session.laps.pick_drivers([driver])
     if driver_laps.empty:
         print(f"  - {driver}: descartado (no corrio este GP o no hay vueltas)")
         return driver_laps
 
     clean_mask = driver_laps.apply(
-        lambda lap_row: is_clean_lap(lap_row, config.CLEAN_TRACK_STATUS),
+        lambda lap_row: es_vuelta_limpia(lap_row, config.CLEAN_TRACK_STATUS),
         axis=1,
     )
     clean_laps = driver_laps[clean_mask]
@@ -49,9 +73,16 @@ def get_clean_laps_for_driver(session, driver: str):
     return clean_laps
 
 
-def extract_lap_telemetry(lap) -> pd.DataFrame:
-    """Extrae la telemetria de una vuelta a frecuencia fija."""
-    resample_rule = _build_resample_rule(config.SAMPLE_RATE_HZ)
+def extraer_telemetria_vuelta(lap) -> pd.DataFrame:
+    """Extrae la telemetria de una vuelta a frecuencia fija.
+
+    Recibe:
+        lap: Vuelta individual sobre la que trabaja la funcion.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    resample_rule = _construir_regla_remuestreo(config.SAMPLE_RATE_HZ)
 
     car_data = lap.get_car_data(interpolate_edges=True).add_distance()
     position_data = lap.get_pos_data(interpolate_edges=True)
@@ -72,9 +103,9 @@ def extract_lap_telemetry(lap) -> pd.DataFrame:
     if "Y" in telemetry.columns:
         telemetry["Y"] = pd.to_numeric(telemetry["Y"], errors="coerce").interpolate(limit_direction="both")
 
-    _normalize_integer_channel(telemetry, "Brake", "int8")
-    _normalize_integer_channel(telemetry, "DRS", "int16")
-    _normalize_integer_channel(telemetry, "nGear", "int8")
+    _normalizar_canal_entero(telemetry, "Brake", "int8")
+    _normalizar_canal_entero(telemetry, "DRS", "int16")
+    _normalizar_canal_entero(telemetry, "nGear", "int8")
 
     available_columns = [column for column in TELEMETRY_COLUMNS if column in telemetry.columns]
     if "Distance" not in available_columns:
@@ -83,8 +114,18 @@ def extract_lap_telemetry(lap) -> pd.DataFrame:
     return telemetry[available_columns].copy()
 
 
-def build_lap_metadata(lap, year: int, grand_prix: str, driver: str) -> dict[str, object]:
-    """Construye los metadatos que se anaden a cada muestra de una vuelta."""
+def construir_metadatos_vuelta(lap, year: int, grand_prix: str, driver: str) -> dict[str, object]:
+    """Construye los metadatos que se anaden a cada muestra de una vuelta.
+
+    Recibe:
+        lap: Vuelta individual sobre la que trabaja la funcion.
+        year: Ano de la temporada que se esta usando.
+        grand_prix: Nombre del gran premio asociado a la operacion.
+        driver: Codigo del piloto que se quiere procesar.
+
+    Devuelve:
+        Un diccionario con los datos generados.
+    """
     lap_number = int(lap["LapNumber"])
     return {
         "Year": year,
@@ -96,12 +137,20 @@ def build_lap_metadata(lap, year: int, grand_prix: str, driver: str) -> dict[str
         "TyreLife": lap.get("TyreLife"),
         "FreshTyre": lap.get("FreshTyre"),
         "LapNumber": lap_number,
-        "LapUID": build_lap_uid(year, grand_prix, driver, lap_number),
+        "LapUID": construir_identificador_vuelta(year, grand_prix, driver, lap_number),
     }
 
 
-def add_lap_metadata(lap_data: pd.DataFrame, metadata: dict[str, object]) -> pd.DataFrame:
-    """Anade los metadatos de vuelta a cada fila de telemetria."""
+def anadir_metadatos_vuelta(lap_data: pd.DataFrame, metadata: dict[str, object]) -> pd.DataFrame:
+    """Anade los metadatos de vuelta a cada fila de telemetria.
+
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        metadata: Diccionario con metadatos que se anaden a una vuelta.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     lap_with_metadata = lap_data.copy()
     for column_name, value in metadata.items():
         lap_with_metadata[column_name] = value
@@ -110,9 +159,19 @@ def add_lap_metadata(lap_data: pd.DataFrame, metadata: dict[str, object]) -> pd.
     return lap_with_metadata
 
 
-def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -> pd.DataFrame:
-    """Extrae la telemetria de vueltas limpias para un piloto en una sesion."""
-    clean_laps = get_clean_laps_for_driver(session, driver)
+def extraer_telemetria_piloto(session, year: int, grand_prix: str, driver: str) -> pd.DataFrame:
+    """Extrae la telemetria de vueltas limpias para un piloto en una sesion.
+
+    Recibe:
+        session: Sesion de FastF1 que aporta vueltas, telemetria o datos auxiliares.
+        year: Ano de la temporada que se esta usando.
+        grand_prix: Nombre del gran premio asociado a la operacion.
+        driver: Codigo del piloto que se quiere procesar.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    clean_laps = obtener_vueltas_limpias_por_piloto(session, driver)
     if clean_laps.empty:
         print(f"  - {driver}: sin vueltas limpias")
         return pd.DataFrame()
@@ -122,7 +181,7 @@ def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -
 
     for _, lap in clean_laps.iterlaps():
         try:
-            lap_telemetry = extract_lap_telemetry(lap)
+            lap_telemetry = extraer_telemetria_vuelta(lap)
         except Exception as error:
             print(f"    Vuelta {lap['LapNumber']} descartada ({error})")
             continue
@@ -130,9 +189,9 @@ def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -
         if lap_telemetry.empty:
             continue
 
-        lap_with_weather = merge_weather_into_lap(lap_telemetry, weather_data)
-        lap_metadata = build_lap_metadata(lap, year, grand_prix, driver)
-        lap_ready = add_lap_metadata(lap_with_weather, lap_metadata)
+        lap_with_weather = unir_meteorologia_en_vuelta(lap_telemetry, weather_data)
+        lap_metadata = construir_metadatos_vuelta(lap, year, grand_prix, driver)
+        lap_ready = anadir_metadatos_vuelta(lap_with_weather, lap_metadata)
         extracted_laps.append(lap_ready)
 
     if not extracted_laps:
@@ -141,12 +200,19 @@ def extract_driver_telemetry(session, year: int, grand_prix: str, driver: str) -
     return pd.concat(extracted_laps, ignore_index=True)
 
 
-def run_extraction() -> None:
-    """Ejecuta la extraccion FastF1 para temporadas, carreras y pilotos configurados."""
-    print_phase("PHASE 1 - EXTRACT DATA")
+def ejecutar_extraccion() -> None:
+    """Ejecuta la extraccion FastF1 para temporadas, carreras y pilotos configurados.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
+    imprimir_fase("PHASE 1 - EXTRACT DATA")
     print(f"Modo de extraccion: {config.RUN_MODE}")
 
-    ensure_directories(
+    asegurar_directorios(
         [
             config.CACHE_DIR,
             config.RAW_DATA_DIR,
@@ -180,11 +246,11 @@ def run_extraction() -> None:
                 print(f"Sesion descartada: {year} {grand_prix} ({config.SESSION_TYPE}) -> {error}")
                 continue
 
-            grand_prix_tag = safe_name(grand_prix)
+            grand_prix_tag = crear_nombre_seguro(grand_prix)
 
             for driver in driver_list:
                 print(f"Extrayendo piloto {driver}...")
-                driver_data = extract_driver_telemetry(session, year, grand_prix, driver)
+                driver_data = extraer_telemetria_piloto(session, year, grand_prix, driver)
                 if driver_data.empty:
                     continue
 
@@ -206,4 +272,4 @@ def run_extraction() -> None:
 
 
 if __name__ == "__main__":
-    run_extraction()
+    ejecutar_extraccion()
