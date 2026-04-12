@@ -439,7 +439,7 @@ Nota:
   - `RUN_INSPECT_ANOMALY_PHASE`
   - `ANOMALY_MODEL_NAME`, `ANOMALY_THRESHOLD_QUANTILE`
   - `ANOMALY_USE_ADWIN`, `ADWIN_DELTA`, `ADWIN_CLOCK`
-  - `ANOMALY_PLOTS_TOP_LAPS`, `ANOMALY_PLOTS_OUTPUT_DIR`, `ANOMALY_REFERENCE_MODE`
+  - `ANOMALY_PLOTS_TOP_LAPS`, `ANOMALY_PLOTS_OUTPUT_DIR`
   - `ANOMALY_USE_KSWIN`, `ANOMALY_USE_PAGEHINKLEY`, `ANOMALY_USE_HALFSPACETREES` (opcionales, desactivados)
 - Fases del pipeline:
   - `RUN_EXTRACT_PHASE`, `RUN_BUILD_BASE_PHASE`, ...
@@ -669,19 +669,22 @@ Entradas:
 
 Lógica de referencia:
 
-- busca primero una vuelta del mismo `Driver` y mismo `GP`,
+- construye una tabla ligera por vuelta con `LapUID`, `Year`, `GP`, `Driver`, `LapNumber`, `Stint`, `Compound`, `TyreLife` y `FreshTyre`,
+- busca primero una vuelta del mismo `Driver`, mismo `Year` y mismo `GP`,
 - excluye la propia vuelta,
-- ordena por `mean_anomaly_score` ascendente,
-- si no existe, hace fallback a mismo `Driver` y mismo `Year`.
+- dentro de ese grupo prioriza mismo `Compound`, mismo `FreshTyre`, mismo `Stint`, menor diferencia de `TyreLife`, menor diferencia de `LapNumber` y, en empate, menor `mean_anomaly_score`,
+- si no existe, hace fallback a mismo `Driver` y mismo `GP`,
+- si no encuentra nada razonable, deja la referencia como no encontrada.
 
 Flujo resumido actual:
 
 1. Carga las tablas ligeras de anomalías.
-2. Selecciona las vueltas top.
-3. Resuelve una vuelta de referencia por cada vuelta objetivo.
-4. Construye el conjunto de `LapUID` necesarias.
-5. Lee del parquet final solo esas vueltas y solo las columnas usadas por las figuras.
-6. Genera plots y resumen.
+2. Construye metadata ligera por vuelta sin cargar toda la telemetría.
+3. Selecciona las vueltas top.
+4. Resuelve una vuelta de referencia contextual por cada vuelta objetivo.
+5. Construye el conjunto de `LapUID` necesarias.
+6. Lee del parquet final solo esas vueltas y solo las columnas usadas por las figuras.
+7. Genera plots y resumen.
 
 Motivo del cambio:
 
@@ -693,13 +696,14 @@ Salidas:
 - figura principal por vuelta con `Speed`, `Throttle`, `Brake`, `RPM` y `anomaly_score`,
 - figura de diferencias con `speed_delta`, `throttle_delta` y `brake_delta`,
 - mapa del circuito coloreado por `anomaly_score` si existen `X` e `Y`,
-- tabla `data/artifacts/anomaly/inspected_anomalies_summary.csv` con la referencia usada.
+- tabla `data/artifacts/anomaly/inspected_anomalies_summary.csv` con la referencia usada y metadatos de matching como `reference_match_scope`, `reference_match_score`, `reference_compound`, `reference_tyre_life` y `reference_stint`.
 
 Cómo interpretar una vuelta anómala frente a su referencia:
 
 - si `anomaly_score` sube en una zona concreta del trazado, el residual del modelo crece ahí;
 - si además aparece un `speed_delta`, `throttle_delta` o `brake_delta` marcado en la misma distancia, esa zona es defendible como explicación visual de la anomalía;
-- la comparación contra una vuelta del mismo piloto y GP reduce el ruido por estilo de conducción y por características del circuito.
+- la comparación contra una vuelta del mismo piloto, mismo año y mismo GP reduce mejor el ruido por estilo de conducción, contexto de carrera y características del circuito;
+- los metadatos de neumático y stint hacen más defendible por qué una vuelta concreta se eligió como referencia.
 
 ## Variables principales del dataset
 
