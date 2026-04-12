@@ -1,9 +1,10 @@
-"""Shared dataset builders for phase 2 (base) and phase 4 (final)."""
+"""Constructores de datasets para la fase 2 y la fase 4."""
 
 from __future__ import annotations
 
 import gc
 import json
+from pathlib import Path
 
 import pandas as pd
 import pyarrow as pa
@@ -12,12 +13,12 @@ import tsfel
 
 from src import config
 from src.data_pipeline import (
-    add_physical_features,
-    add_rolling_features,
-    add_target_column,
-    extract_tsfel_features_for_lap,
+    anadir_variables_fisicas,
+    anadir_variables_ventana_movil,
+    anadir_columna_objetivo,
+    extraer_variables_tsfel_por_vuelta,
 )
-from src.utils import ensure_directories, list_parquet_files, print_phase
+from src.utils import asegurar_directorios, listar_archivos_parquet, imprimir_fase
 
 
 BASE_DATASET_FILE = config.INTERIM_DATA_DIR / "base_dataset.parquet"
@@ -28,10 +29,19 @@ PARQUET_WRITE_BATCH_ROWS = 25_000
 GC_INTERVAL_LAPS = 200
 
 
-class _ParquetChunkWriter:
-    """Write parquet data incrementally to avoid holding full datasets in memory."""
+class _EscritorParquetPorBloques:
+    """Escribe parquet por bloques para no retener todo el dataset en memoria."""
 
-    def __init__(self, output_file, target_rows: int = PARQUET_WRITE_BATCH_ROWS):
+    def __init__(self, output_file: Path, target_rows: int = PARQUET_WRITE_BATCH_ROWS):
+        """Inicializa la instancia con la configuracion minima que necesita para trabajar.
+
+        Recibe:
+            output_file: Ruta asociada a `output_file`.
+            target_rows: Numero objetivo de filas que se quiere aproximar.
+
+        Devuelve:
+            No devuelve ningun valor. Deja preparada la instancia para escribir parquet por bloques.
+        """
         self.output_file = output_file
         self.temp_file = output_file.with_name(f"{output_file.stem}.tmp{output_file.suffix}")
         self.writer: pq.ParquetWriter | None = None
@@ -40,18 +50,25 @@ class _ParquetChunkWriter:
         self.pending_chunks: list[pd.DataFrame] = []
         self.pending_rows = 0
 
-    def _flush_pending(self) -> None:
-        """Write buffered rows as one parquet row group."""
+    def _volcar_pendiente(self) -> None:
+        """Vuelca a disco los bloques acumulados.
+
+        Recibe:
+            Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+        Devuelve:
+            No devuelve ningun valor.
+        """
         if not self.pending_chunks:
             return
 
-        ensure_directories([self.output_file.parent])
+        asegurar_directorios([self.output_file.parent])
         if len(self.pending_chunks) == 1:
-            combined = self.pending_chunks[0]
+            combined_chunk = self.pending_chunks[0]
         else:
-            combined = pd.concat(self.pending_chunks, ignore_index=True)
+            combined_chunk = pd.concat(self.pending_chunks, ignore_index=True)
 
-        table = pa.Table.from_pandas(combined, preserve_index=False)
+        table = pa.Table.from_pandas(combined_chunk, preserve_index=False)
 
         if self.writer is None:
             if self.temp_file.exists():
@@ -59,12 +76,19 @@ class _ParquetChunkWriter:
             self.writer = pq.ParquetWriter(self.temp_file, table.schema)
 
         self.writer.write_table(table)
-        self.rows_written += len(combined)
+        self.rows_written += len(combined_chunk)
         self.pending_chunks = []
         self.pending_rows = 0
 
-    def write(self, data: pd.DataFrame) -> None:
-        """Append one chunk to the parquet output."""
+    def escribir(self, data: pd.DataFrame) -> None:
+        """Anade un bloque al buffer de escritura.
+
+        Recibe:
+            data: DataFrame con los datos que se quieren procesar.
+
+        Devuelve:
+            No devuelve ningun valor.
+        """
         if data.empty:
             return
 
@@ -72,11 +96,18 @@ class _ParquetChunkWriter:
         self.pending_rows += len(data)
 
         if self.pending_rows >= self.target_rows:
-            self._flush_pending()
+            self._volcar_pendiente()
 
-    def finalize(self) -> bool:
-        """Close the writer and atomically replace the target parquet."""
-        self._flush_pending()
+    def finalizar(self) -> bool:
+        """Cierra el writer y promociona el temporal a salida final.
+
+        Recibe:
+            Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+        Devuelve:
+            Un valor booleano con el resultado.
+        """
+        self._volcar_pendiente()
 
         if self.writer is None:
             if self.temp_file.exists():
@@ -88,26 +119,50 @@ class _ParquetChunkWriter:
         self.writer = None
         return True
 
-    def discard(self) -> None:
-        """Remove partially written parquet output after an error."""
+    def descartar(self) -> None:
+        """Limpia el estado parcial si ocurre un error.
+
+        Recibe:
+            Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+        Devuelve:
+            No devuelve ningun valor.
+        """
         self.pending_chunks = []
         self.pending_rows = 0
+
         if self.writer is not None:
             self.writer.close()
             self.writer = None
+
         if self.temp_file.exists():
             self.temp_file.unlink()
 
 
-def _combine_lap_parts(lap_parts: list[pd.DataFrame]) -> pd.DataFrame:
-    """Merge partial lap chunks from parquet batches into one DataFrame."""
+def _combinar_partes_vuelta(lap_parts: list[pd.DataFrame]) -> pd.DataFrame:
+    """Une fragmentos de una misma vuelta leidos en varios lotes parquet.
+
+    Recibe:
+        lap_parts: Lista de fragmentos que pertenecen a la misma vuelta.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     if len(lap_parts) == 1:
         return lap_parts[0].reset_index(drop=True)
+
     return pd.concat(lap_parts, ignore_index=True)
 
 
-def _iter_laps_from_parquet(parquet_file):
-    """Yield one full lap at a time from a parquet file using streaming reads."""
+def _iterar_vueltas_desde_parquet(parquet_file: Path):
+    """Devuelve vueltas completas aunque el parquet se lea por lotes.
+
+    Recibe:
+        parquet_file: Ruta del parquet que se va a leer por bloques.
+
+    Devuelve:
+        El resultado calculado por la funcion.
+    """
     parquet = pq.ParquetFile(parquet_file)
     current_lap_uid = None
     current_lap_parts: list[pd.DataFrame] = []
@@ -127,131 +182,187 @@ def _iter_laps_from_parquet(parquet_file):
                 current_lap_parts.append(lap_data.copy())
                 continue
 
-            yield current_lap_uid, _combine_lap_parts(current_lap_parts)
+            yield current_lap_uid, _combinar_partes_vuelta(current_lap_parts)
             current_lap_uid = lap_uid
             current_lap_parts = [lap_data.copy()]
 
-        del batch_data
-
     if current_lap_uid is not None:
-        yield current_lap_uid, _combine_lap_parts(current_lap_parts)
+        yield current_lap_uid, _combinar_partes_vuelta(current_lap_parts)
 
 
-def _to_binary(value) -> int:
-    """Convert common boolean-like values to 0/1."""
-    if pd.isna(value):
-        return 0
-    if isinstance(value, bool):
-        return int(value)
+def normalizar_serie_binaria(series: pd.Series) -> pd.Series:
+    """Normaliza una serie binaria admitiendo texto, booleanos, numeros y nulos.
 
-    text = str(value).strip().lower()
-    if text in {"1", "true", "yes", "y", "t"}:
-        return 1
-    if text in {"0", "false", "no", "n", "f", ""}:
-        return 0
+    Recibe:
+        series: Serie que se quiere normalizar o transformar.
 
-    try:
-        return int(float(value) != 0.0)
-    except (TypeError, ValueError):
-        return 0
+    Devuelve:
+        Una `Series` con el resultado calculado.
+    """
+    text_map = {
+        "1": 1,
+        "true": 1,
+        "yes": 1,
+        "y": 1,
+        "t": 1,
+        "0": 0,
+        "false": 0,
+        "no": 0,
+        "n": 0,
+        "f": 0,
+        "": 0,
+    }
 
+    text_values = series.astype("string").str.strip().str.lower()
+    mapped_values = text_values.map(text_map)
 
-def normalize_types_and_missing_values(data: pd.DataFrame) -> pd.DataFrame:
-    """Fill missing values without mixing incompatible data types."""
-    clean_data = data.copy().ffill()
+    numeric_values = pd.to_numeric(series, errors="coerce")
+    fallback_values = (numeric_values.fillna(0) != 0).astype("int8")
 
-    # Rainfall is binary in FastF1 weather data; keep it explicitly numeric.
-    if "Rainfall" in clean_data.columns:
-        clean_data["Rainfall"] = clean_data["Rainfall"].apply(_to_binary).astype("int8")
-
-    numeric_cols = clean_data.select_dtypes(include=["number"]).columns
-    if len(numeric_cols) > 0:
-        clean_data[numeric_cols] = clean_data[numeric_cols].fillna(0)
-
-    object_cols = clean_data.select_dtypes(include=["object"]).columns
-    for col in object_cols:
-        clean_data[col] = clean_data[col].fillna("Unknown")
-
-    bool_cols = clean_data.select_dtypes(include=["bool"]).columns
-    for col in bool_cols:
-        clean_data[col] = clean_data[col].fillna(False).astype("int8")
-
-    return clean_data
+    return mapped_values.fillna(fallback_values).astype("int8")
 
 
-def build_base_lap_data(lap_data: pd.DataFrame) -> pd.DataFrame:
-    """Create target and hand-crafted features for one lap."""
-    lap_data = lap_data.sort_values("SampleInLap").copy()
+def normalizar_tipos_y_valores_faltantes(data: pd.DataFrame) -> pd.DataFrame:
+    """Rellena ausentes sin mezclar tipos incompatibles.
 
-    lap_data = add_target_column(
-        lap_data,
+    Recibe:
+        data: DataFrame con los datos que se quieren procesar.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    normalized_data = data.copy().ffill()
+
+    if "Rainfall" in normalized_data.columns:
+        normalized_data["Rainfall"] = normalizar_serie_binaria(normalized_data["Rainfall"])
+
+    numeric_columns = normalized_data.select_dtypes(include=["number"]).columns
+    if len(numeric_columns) > 0:
+        normalized_data[numeric_columns] = normalized_data[numeric_columns].fillna(0)
+
+    object_columns = normalized_data.select_dtypes(include=["object"]).columns
+    for column_name in object_columns:
+        normalized_data[column_name] = normalized_data[column_name].fillna("Unknown")
+
+    bool_columns = normalized_data.select_dtypes(include=["bool"]).columns
+    for column_name in bool_columns:
+        normalized_data[column_name] = normalized_data[column_name].fillna(False).astype("int8")
+
+    return normalized_data
+
+
+def construir_datos_base_vuelta(lap_data: pd.DataFrame) -> pd.DataFrame:
+    """Construye target y variables derivadas para una vuelta.
+
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    lap_data_sorted = lap_data.sort_values("SampleInLap").copy()
+
+    lap_with_target = anadir_columna_objetivo(
+        lap_data_sorted,
         sample_rate_hz=config.SAMPLE_RATE_HZ,
         target_seconds=config.TARGET_SECONDS,
     )
-    lap_data = add_physical_features(lap_data, sample_rate_hz=config.SAMPLE_RATE_HZ)
-    lap_data = add_rolling_features(
-        lap_data,
+    lap_with_physics = anadir_variables_fisicas(
+        lap_with_target,
+        sample_rate_hz=config.SAMPLE_RATE_HZ,
+    )
+    lap_with_rolling = anadir_variables_ventana_movil(
+        lap_with_physics,
         sample_rate_hz=config.SAMPLE_RATE_HZ,
         window_seconds=config.ROLLING_WINDOW_SECONDS,
     )
 
-    lap_data = lap_data.dropna(subset=[config.TARGET_COLUMN])
-    lap_data = normalize_types_and_missing_values(lap_data)
-    return lap_data
+    lap_ready = lap_with_rolling.dropna(subset=[config.TARGET_COLUMN])
+    return normalizar_tipos_y_valores_faltantes(lap_ready)
 
 
-def build_base_dataset():
-    """Build the base dataset and save it incrementally to parquet."""
-    print_phase("PHASE 2 - BUILD BASE DATASET")
+def procesar_archivo_raw(raw_file: Path, writer: _EscritorParquetPorBloques) -> int:
+    """Procesa un parquet raw y escribe las vueltas validas en el writer.
 
-    raw_files = list_parquet_files(config.RAW_DATA_DIR)
+    Recibe:
+        raw_file: Ruta del fichero raw que se va a procesar.
+        writer: Escritor incremental que persiste el dataset en parquet.
+
+    Devuelve:
+        Un entero con el resultado.
+    """
+    processed_laps = 0
+    raw_data = pd.read_parquet(raw_file)
+
+    for lap_uid, lap_data in raw_data.groupby("LapUID", sort=False):
+        if lap_data.empty:
+            continue
+
+        try:
+            processed_lap = construir_datos_base_vuelta(lap_data)
+        except Exception as error:
+            print(f"  Vuelta {lap_uid} descartada ({error})")
+            continue
+
+        if processed_lap.empty:
+            continue
+
+        writer.escribir(processed_lap)
+        processed_laps += 1
+
+    return processed_laps
+
+
+def construir_dataset_base() -> Path | None:
+    """Construye el dataset base y lo guarda por bloques en parquet.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        La ruta generada o utilizada por la funcion o `None` si no hay resultado.
+    """
+    imprimir_fase("PHASE 2 - BUILD BASE DATASET")
+
+    raw_files = listar_archivos_parquet(config.RAW_DATA_DIR)
     if not raw_files:
-        print(f"No raw parquet files found in {config.RAW_DATA_DIR}")
+        print(f"No se encontraron parquet raw en {config.RAW_DATA_DIR}")
         return None
 
-    writer = _ParquetChunkWriter(BASE_DATASET_FILE)
-    processed_laps = 0
+    writer = _EscritorParquetPorBloques(BASE_DATASET_FILE)
+    total_processed_laps = 0
 
     try:
         for raw_file in raw_files:
-            print(f"Processing raw file: {raw_file.name}")
-            raw_data = pd.read_parquet(raw_file)
+            print(f"Procesando raw file: {raw_file.name}")
+            total_processed_laps += procesar_archivo_raw(raw_file, writer)
 
-            for lap_uid, lap_data in raw_data.groupby("LapUID", sort=False):
-                if lap_data.empty:
-                    continue
-                try:
-                    processed_lap = build_base_lap_data(lap_data)
-                    if processed_lap.empty:
-                        continue
-                    writer.write(processed_lap)
-                    processed_laps += 1
-                    del processed_lap
-                except Exception as error:
-                    print(f"  Lap {lap_uid} skipped ({error})")
-
-            del raw_data
-            if processed_laps % GC_INTERVAL_LAPS == 0:
+            if total_processed_laps % GC_INTERVAL_LAPS == 0:
                 gc.collect()
 
-        if processed_laps == 0 or not writer.finalize():
-            print("No laps were processed.")
+        if total_processed_laps == 0 or not writer.finalizar():
+            print("No se pudo procesar ninguna vuelta.")
             return None
-
     except Exception:
-        writer.discard()
+        writer.descartar()
         raise
 
-    print(f"Saved base dataset: {BASE_DATASET_FILE}")
-    print(f"Rows: {writer.rows_written:,} | Laps: {processed_laps:,}")
-
+    print(f"Dataset base guardado en: {BASE_DATASET_FILE}")
+    print(f"Filas: {writer.rows_written:,} | Vueltas: {total_processed_laps:,}")
     return BASE_DATASET_FILE
 
 
-def load_selected_tsfel_features() -> list[str] | None:
-    """Load selected TSFEL feature names if selection phase already ran."""
+def cargar_variables_tsfel_seleccionadas() -> list[str] | None:
+    """Carga la lista de variables TSFEL seleccionadas si existe.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        Una lista de cadenas con el resultado o `None` si no hay resultado.
+    """
     if not SELECTED_TSFEL_FILE.exists():
-        print("Selected TSFEL file not found. Final dataset will include all TSFEL features.")
+        print("No existe selected_tsfel_features.json. Se usaran todas las variables TSFEL.")
         return None
 
     with open(SELECTED_TSFEL_FILE, "r", encoding="utf-8") as file:
@@ -260,74 +371,91 @@ def load_selected_tsfel_features() -> list[str] | None:
     if not isinstance(selected_features, list):
         return None
 
-    print(f"Using {len(selected_features)} selected TSFEL features")
+    print(f"Usando {len(selected_features)} variables TSFEL seleccionadas")
     return selected_features
 
 
-def build_final_dataset():
-    """Build the final dataset and save it incrementally to parquet."""
-    print_phase("PHASE 4 - BUILD FINAL DATASET")
+def construir_datos_finales_vuelta(
+    lap_data: pd.DataFrame,
+    selected_features: list[str] | None,
+    tsfel_config: dict,
+) -> pd.DataFrame:
+    """Anade TSFEL a una vuelta del dataset base.
+
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        selected_features: Lista opcional de variables TSFEL ya seleccionadas.
+        tsfel_config: Diccionario asociado a `tsfel_config`.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    lap_data_sorted = lap_data.sort_values("SampleInLap").copy()
+    tsfel_data = extraer_variables_tsfel_por_vuelta(
+        lap_data_sorted,
+        selected_features=selected_features,
+        feature_config=tsfel_config,
+    )
+    lap_with_tsfel = lap_data_sorted.join(tsfel_data, how="left")
+    return normalizar_tipos_y_valores_faltantes(lap_with_tsfel)
+
+
+def construir_dataset_final() -> Path | None:
+    """Construye el dataset final y lo guarda por bloques en parquet.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        La ruta generada o utilizada por la funcion o `None` si no hay resultado.
+    """
+    imprimir_fase("PHASE 4 - BUILD FINAL DATASET")
 
     if not BASE_DATASET_FILE.exists():
-        print(f"Base dataset not found: {BASE_DATASET_FILE}")
+        print(f"No existe el dataset base: {BASE_DATASET_FILE}")
         return None
 
-    selected_features = load_selected_tsfel_features()
-
-    tsfel_cfg = tsfel.get_features_by_domain("statistical")
-    writer = _ParquetChunkWriter(FINAL_DATASET_FILE)
-    print("Adding TSFEL features lap by lap...")
+    selected_features = cargar_variables_tsfel_seleccionadas()
+    tsfel_config = tsfel.get_features_by_domain("statistical")
+    writer = _EscritorParquetPorBloques(FINAL_DATASET_FILE)
 
     processed_laps = 0
     column_count = 0
+    print("Anadiendo TSFEL vuelta a vuelta...")
 
     try:
-        for idx, (lap_uid, lap_data) in enumerate(_iter_laps_from_parquet(BASE_DATASET_FILE), start=1):
-            lap_data = lap_data.sort_values("SampleInLap").copy()
-
+        for lap_index, (lap_uid, lap_data) in enumerate(_iterar_vueltas_desde_parquet(BASE_DATASET_FILE), start=1):
             try:
-                tsfel_data = extract_tsfel_features_for_lap(
+                final_lap_data = construir_datos_finales_vuelta(
                     lap_data,
                     selected_features=selected_features,
-                    feature_config=tsfel_cfg,
+                    tsfel_config=tsfel_config,
                 )
             except Exception as error:
-                print(f"  Lap {lap_uid} skipped in phase 4 (TSFEL error: {error})")
+                print(f"  Vuelta {lap_uid} descartada en fase 4 (TSFEL: {error})")
                 continue
 
-            lap_with_tsfel = lap_data.join(tsfel_data, how="left")
-            lap_with_tsfel = normalize_types_and_missing_values(lap_with_tsfel)
-
-            writer.write(lap_with_tsfel)
+            writer.escribir(final_lap_data)
             processed_laps += 1
-            column_count = len(lap_with_tsfel.columns)
-            del tsfel_data
-            del lap_with_tsfel
-            del lap_data
+            column_count = len(final_lap_data.columns)
 
-            if idx % 20 == 0:
-                print(f"  Processed laps: {idx}")
-            if idx % GC_INTERVAL_LAPS == 0:
+            if lap_index % 20 == 0:
+                print(f"  Vueltas procesadas: {lap_index}")
+            if lap_index % GC_INTERVAL_LAPS == 0:
                 gc.collect()
 
-        if processed_laps == 0 or not writer.finalize():
-            print("No laps available to build final dataset.")
+        if processed_laps == 0 or not writer.finalizar():
+            print("No hay vueltas disponibles para construir el dataset final.")
             return None
-
     except Exception:
-        writer.discard()
+        writer.descartar()
         raise
 
-    print(f"Saved final dataset: {FINAL_DATASET_FILE}")
-    print(f"Rows: {writer.rows_written:,} | Columns: {column_count}")
-
+    print(f"Dataset final guardado en: {FINAL_DATASET_FILE}")
+    print(f"Filas: {writer.rows_written:,} | Columnas: {column_count}")
     return FINAL_DATASET_FILE
 
 
 if __name__ == "__main__":
-    print("Running phase 2 + phase 4 from build_dataset.py")
-    print("For a clearer flow, you can also run:")
-    print("  - python src/build_base_dataset.py")
-    print("  - python src/build_final_dataset.py")
-    build_base_dataset()
-    build_final_dataset()
+    print("Este modulo agrupa la logica de construccion de datasets.")
+    print("Usa main.py para ejecutar fases concretas segun los flags de config.")

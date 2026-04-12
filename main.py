@@ -1,52 +1,49 @@
-"""Simple orchestrator for the F1 telemetry time-series pipeline.
-
-Edit phase flags in src/config.py and run this script.
-"""
+"""Punto de entrada del pipeline."""
 
 from src import config
 
 
 def run_pipeline() -> None:
-    """Execute selected phases in order."""
+    """Ejecuta las fases activadas en orden."""
     if config.RUN_EXTRACT_PHASE:
-        from src.extract_data import run_extraction
+        from src.extract_data import ejecutar_extraccion
 
-        run_extraction()
+        ejecutar_extraccion()
 
     if config.RUN_BUILD_BASE_PHASE:
-        from src.build_base_dataset import run_build_base_phase
+        from src.build_dataset import construir_dataset_base
 
-        run_build_base_phase()
+        construir_dataset_base()
 
     if config.RUN_TSFEL_SELECTION_PHASE:
-        from src.feature_selection_tsfel import run_tsfel_feature_selection
+        from src.feature_selection_tsfel import ejecutar_seleccion_tsfel
 
-        run_tsfel_feature_selection()
+        ejecutar_seleccion_tsfel()
 
     if config.RUN_BUILD_FINAL_PHASE:
-        from src.build_final_dataset import run_build_final_phase
+        from src.build_dataset import construir_dataset_final
 
-        run_build_final_phase()
+        construir_dataset_final()
 
     if config.RUN_TRAIN_PHASE:
-        from src.train_baseline import run_training
+        from src.train_baseline import ejecutar_entrenamiento
 
-        run_training()
+        ejecutar_entrenamiento()
 
     if config.RUN_EVALUATION_PHASE:
-        from src.evaluate_models import run_evaluation
+        from src.evaluate_models import ejecutar_evaluacion
 
-        run_evaluation()
+        ejecutar_evaluacion()
 
     if config.RUN_ANOMALY_PHASE:
-        from src.detect_anomalies import run_anomaly_detection
+        from src.detect_anomalies import ejecutar_deteccion_anomalias
 
-        run_anomaly_detection()
+        ejecutar_deteccion_anomalias()
 
     if config.RUN_INSPECT_ANOMALY_PHASE:
-        from src.inspect_anomalies import run_anomaly_inspection
+        from src.inspect_anomalies import ejecutar_inspeccion_anomalias
 
-        run_anomaly_inspection()
+        ejecutar_inspeccion_anomalias()
 
 
 if __name__ == "__main__":

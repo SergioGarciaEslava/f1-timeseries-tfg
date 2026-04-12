@@ -1,4 +1,4 @@
-"""Core data processing functions for the F1 telemetry pipeline."""
+"""Funciones de procesado de datos para el pipeline de telemetria F1."""
 
 from __future__ import annotations
 
@@ -38,98 +38,204 @@ TELEMETRY_COLUMNS = [
 ]
 
 
-def is_clean_lap(lap_row: pd.Series, clean_track_status: str) -> bool:
-    """Return True when a lap follows the clean-lap rules used in this project."""
+def es_vuelta_limpia(lap_row: pd.Series, clean_track_status: str) -> bool:
+    """Comprueba si una vuelta cumple las reglas de limpieza del proyecto.
+
+    Recibe:
+        lap_row: Fila con los metadatos de una vuelta.
+        clean_track_status: Cadena de texto asociada a `clean_track_status`.
+
+    Devuelve:
+        Un valor booleano con el resultado.
+    """
     is_accurate = bool(lap_row.get("IsAccurate", True))
-    no_pit = pd.isna(lap_row.get("PitInTime")) and pd.isna(lap_row.get("PitOutTime"))
-    no_delete = not bool(lap_row.get("Deleted", False))
+    has_no_pit = pd.isna(lap_row.get("PitInTime")) and pd.isna(lap_row.get("PitOutTime"))
+    is_not_deleted = not bool(lap_row.get("Deleted", False))
     track_status = str(lap_row.get("TrackStatus", clean_track_status))
-    green_flag = track_status == str(clean_track_status)
+    has_green_flag = track_status == str(clean_track_status)
 
-    return is_accurate and no_pit and no_delete and green_flag
+    return is_accurate and has_no_pit and is_not_deleted and has_green_flag
 
 
-def merge_weather_into_lap(lap_data: pd.DataFrame, weather_data: pd.DataFrame) -> pd.DataFrame:
-    """Attach nearest previous weather sample to each telemetry row."""
+def unir_meteorologia_en_vuelta(lap_data: pd.DataFrame, weather_data: pd.DataFrame) -> pd.DataFrame:
+    """Anade a cada fila la muestra meteorologica anterior mas cercana.
+
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        weather_data: DataFrame con las muestras meteorologicas de la sesion.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     if weather_data.empty:
         return lap_data
 
-    valid_weather_cols = [col for col in WEATHER_COLUMNS if col in weather_data.columns]
-    if "Time" not in valid_weather_cols:
+    available_weather_columns = [column for column in WEATHER_COLUMNS if column in weather_data.columns]
+    if "Time" not in available_weather_columns:
         return lap_data
 
-    lap_sorted = lap_data.sort_values("Time").copy()
-    weather_sorted = weather_data[valid_weather_cols].sort_values("Time").copy()
+    lap_data_sorted = lap_data.sort_values("Time").copy()
+    weather_data_sorted = weather_data[available_weather_columns].sort_values("Time").copy()
+    return pd.merge_asof(lap_data_sorted, weather_data_sorted, on="Time", direction="backward")
 
-    return pd.merge_asof(lap_sorted, weather_sorted, on="Time", direction="backward")
 
+def anadir_columna_objetivo(lap_data: pd.DataFrame, sample_rate_hz: int, target_seconds: int) -> pd.DataFrame:
+    """Anade y_delta_d_1s como distancia recorrida en los siguientes segundos.
 
-def add_target_column(lap_data: pd.DataFrame, sample_rate_hz: int, target_seconds: int) -> pd.DataFrame:
-    """Add y_delta_d_1s as distance traveled in the next target_seconds."""
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        sample_rate_hz: Frecuencia de muestreo expresada en hercios.
+        target_seconds: Numero de segundos hacia delante usados para el objetivo.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     rows_ahead = int(sample_rate_hz * target_seconds)
-    data = lap_data.copy()
-    data["y_delta_d_1s"] = data["Distance"].shift(-rows_ahead) - data["Distance"]
-    return data
+    data_with_target = lap_data.copy()
+    data_with_target["y_delta_d_1s"] = (
+        data_with_target["Distance"].shift(-rows_ahead) - data_with_target["Distance"]
+    )
+    return data_with_target
 
 
-def add_physical_features(lap_data: pd.DataFrame, sample_rate_hz: int) -> pd.DataFrame:
-    """Add simple physics-based features from speed and XY trajectory."""
-    data = lap_data.copy()
+def anadir_variables_fisicas(lap_data: pd.DataFrame, sample_rate_hz: int) -> pd.DataFrame:
+    """Anade variables fisicas simples a partir de velocidad y trayectoria.
 
-    speed_m_s = data["Speed"] / 3.6
-    data["Acceleration"] = speed_m_s.diff() * sample_rate_hz
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        sample_rate_hz: Frecuencia de muestreo expresada en hercios.
 
-    dx = data["X"].diff()
-    dy = data["Y"].diff()
-    angle = np.arctan2(dy, dx)
-    data["AngleChange"] = angle.diff().abs()
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    data_with_features = lap_data.copy()
 
-    data["Acceleration"] = data["Acceleration"].fillna(0.0)
-    data["AngleChange"] = data["AngleChange"].fillna(0.0)
-    return data
+    speed_meters_per_second = data_with_features["Speed"] / 3.6
+    data_with_features["Acceleration"] = speed_meters_per_second.diff() * sample_rate_hz
+
+    delta_x = data_with_features["X"].diff()
+    delta_y = data_with_features["Y"].diff()
+    angle = np.arctan2(delta_y, delta_x)
+    data_with_features["AngleChange"] = angle.diff().abs()
+
+    data_with_features["Acceleration"] = data_with_features["Acceleration"].fillna(0.0)
+    data_with_features["AngleChange"] = data_with_features["AngleChange"].fillna(0.0)
+    return data_with_features
 
 
-def add_rolling_features(
+def anadir_variables_ventana_movil(
     lap_data: pd.DataFrame,
     sample_rate_hz: int,
     window_seconds: int,
 ) -> pd.DataFrame:
-    """Add rolling statistics that summarize recent telemetry context."""
-    data = lap_data.copy()
-    window = int(sample_rate_hz * window_seconds)
+    """Anade estadisticos rolling para resumir el contexto reciente.
+
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        sample_rate_hz: Frecuencia de muestreo expresada en hercios.
+        window_seconds: Tamano de la ventana temporal en segundos.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    data_with_rolling = lap_data.copy()
+    window_size = int(sample_rate_hz * window_seconds)
 
     continuous_signals = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"]
     discrete_signals = ["Brake", "DRS", "nGear"]
 
-    for signal in continuous_signals:
-        if signal not in data.columns:
+    for signal_name in continuous_signals:
+        if signal_name not in data_with_rolling.columns:
             continue
-        rolling = data[signal].rolling(window=window, min_periods=window)
-        data[f"{signal}_mean"] = rolling.mean()
-        data[f"{signal}_std"] = rolling.std()
-        data[f"{signal}_min"] = rolling.min()
-        data[f"{signal}_max"] = rolling.max()
 
-    for signal in discrete_signals:
-        if signal not in data.columns:
+        rolling_window = data_with_rolling[signal_name].rolling(
+            window=window_size,
+            min_periods=window_size,
+        )
+        data_with_rolling[f"{signal_name}_mean"] = rolling_window.mean()
+        data_with_rolling[f"{signal_name}_std"] = rolling_window.std()
+        data_with_rolling[f"{signal_name}_min"] = rolling_window.min()
+        data_with_rolling[f"{signal_name}_max"] = rolling_window.max()
+
+    for signal_name in discrete_signals:
+        if signal_name not in data_with_rolling.columns:
             continue
-        rolling = data[signal].rolling(window=window, min_periods=window)
-        data[f"{signal}_mean"] = rolling.mean()
 
-    data = data.ffill().fillna(0)
-    return data
+        rolling_window = data_with_rolling[signal_name].rolling(
+            window=window_size,
+            min_periods=window_size,
+        )
+        data_with_rolling[f"{signal_name}_mean"] = rolling_window.mean()
+
+    return data_with_rolling.ffill().fillna(0)
 
 
-def _filter_tsfel_config_to_selected_features(
+def obtener_columnas_entrada_tsfel(lap_data: pd.DataFrame) -> list[str]:
+    """Devuelve las columnas de entrada TSFEL que existen en la vuelta.
+
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+
+    Devuelve:
+        Una lista de cadenas con el resultado.
+    """
+    return [column for column in config.TSFEL_INPUT_COLUMNS if column in lap_data.columns]
+
+
+def preparar_tabla_entrada_tsfel(lap_data: pd.DataFrame, input_columns: list[str]) -> pd.DataFrame:
+    """Limpia la entrada que se envia a TSFEL.
+
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        input_columns: Columnas que se usan como entrada para TSFEL.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    tsfel_input = lap_data[input_columns].copy()
+    tsfel_input = tsfel_input.replace([np.inf, -np.inf], np.nan)
+    tsfel_input = tsfel_input.apply(pd.to_numeric, errors="coerce")
+    return tsfel_input.ffill().bfill().fillna(0.0)
+
+
+def filtrar_columnas_tsfel_seleccionadas(
+    tsfel_data: pd.DataFrame,
+    selected_features: list[str] | None,
+) -> pd.DataFrame:
+    """Conserva solo las columnas TSFEL seleccionadas si hay una lista dada.
+
+    Recibe:
+        tsfel_data: DataFrame con variables TSFEL ya calculadas.
+        selected_features: Lista opcional de variables TSFEL ya seleccionadas.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    if selected_features is None:
+        return tsfel_data
+
+    selected_columns = [column for column in selected_features if column in tsfel_data.columns]
+    return tsfel_data[selected_columns]
+
+
+def _filtrar_configuracion_tsfel_a_variables_seleccionadas(
     config_by_domain: dict,
     selected_features: list[str] | None,
 ) -> dict:
-    """Keep only TSFEL feature definitions that are needed by the selected columns."""
+    """Filtra la configuracion TSFEL para calcular solo las variables seleccionadas.
+
+    Recibe:
+        config_by_domain: Configuracion de TSFEL agrupada por dominios.
+        selected_features: Lista opcional de variables TSFEL ya seleccionadas.
+
+    Devuelve:
+        Un diccionario con los datos generados.
+    """
     if selected_features is None:
         return config_by_domain
 
-    statistical_cfg = config_by_domain.get("statistical")
-    if not statistical_cfg:
+    statistical_config = config_by_domain.get("statistical")
+    if not statistical_config:
         return config_by_domain
 
     required_feature_names: set[str] = set()
@@ -137,9 +243,9 @@ def _filter_tsfel_config_to_selected_features(
     for column_name in selected_features:
         if "_" not in column_name:
             continue
-        feature_suffix = column_name.split("_", 1)[1]
 
-        for feature_name in statistical_cfg:
+        feature_suffix = column_name.split("_", 1)[1]
+        for feature_name in statistical_config:
             if feature_suffix == feature_name or feature_suffix.startswith(f"{feature_name}_"):
                 required_feature_names.add(feature_name)
                 break
@@ -150,36 +256,41 @@ def _filter_tsfel_config_to_selected_features(
     return {
         "statistical": {
             feature_name: feature_settings
-            for feature_name, feature_settings in statistical_cfg.items()
+            for feature_name, feature_settings in statistical_config.items()
             if feature_name in required_feature_names
         }
     }
 
 
-def extract_tsfel_features_for_lap(
+def extraer_variables_tsfel_por_vuelta(
     lap_data: pd.DataFrame,
     selected_features: list[str] | None = None,
     feature_config: dict | None = None,
 ) -> pd.DataFrame:
-    """Extract TSFEL statistical features for one lap and align them to original rows."""
-    window = int(config.SAMPLE_RATE_HZ * config.TSFEL_WINDOW_SECONDS)
-    step = int(config.TSFEL_STEP)
+    """Extrae variables TSFEL de una vuelta y las alinea con sus filas originales.
 
-    if len(lap_data) < window:
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        selected_features: Lista opcional de variables TSFEL ya seleccionadas.
+        feature_config: Configuracion de TSFEL que define que estadisticos calcular.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    window_size = int(config.SAMPLE_RATE_HZ * config.TSFEL_WINDOW_SECONDS)
+    step_size = int(config.TSFEL_STEP)
+
+    if len(lap_data) < window_size:
         return pd.DataFrame(index=lap_data.index)
 
-    input_cols = [col for col in config.TSFEL_INPUT_COLUMNS if col in lap_data.columns]
-    if not input_cols:
+    input_columns = obtener_columnas_entrada_tsfel(lap_data)
+    if not input_columns:
         return pd.DataFrame(index=lap_data.index)
 
-    signal_frame = lap_data[input_cols].copy()
-    signal_frame = signal_frame.replace([np.inf, -np.inf], np.nan)
-    signal_frame = signal_frame.apply(pd.to_numeric, errors="coerce")
-    signal_frame = signal_frame.ffill().bfill().fillna(0.0)
-
-    cfg = feature_config or tsfel.get_features_by_domain("statistical")
-    cfg = _filter_tsfel_config_to_selected_features(cfg, selected_features)
-    overlap = 1 - (step / window)
+    tsfel_input = preparar_tabla_entrada_tsfel(lap_data, input_columns)
+    tsfel_config = feature_config or tsfel.get_features_by_domain("statistical")
+    filtered_tsfel_config = _filtrar_configuracion_tsfel_a_variables_seleccionadas(tsfel_config, selected_features)
+    overlap = 1 - (step_size / window_size)
 
     with warnings.catch_warnings():
         warnings.filterwarnings(
@@ -188,11 +299,11 @@ def extract_tsfel_features_for_lap(
             category=RuntimeWarning,
         )
         tsfel_data = tsfel.time_series_features_extractor(
-            cfg,
-            signal_frame,
+            filtered_tsfel_config,
+            tsfel_input,
             fs=config.SAMPLE_RATE_HZ,
-            window_size=window,
-            step=step,
+            window_size=window_size,
+            step=step_size,
             overlap=overlap,
             n_jobs=None,
             verbose=0,
@@ -201,11 +312,8 @@ def extract_tsfel_features_for_lap(
     if tsfel_data.empty:
         return pd.DataFrame(index=lap_data.index)
 
-    aligned_index = lap_data.index[window - 1 : window - 1 + step * len(tsfel_data) : step]
+    aligned_index = lap_data.index[
+        window_size - 1 : window_size - 1 + step_size * len(tsfel_data) : step_size
+    ]
     tsfel_data.index = aligned_index
-
-    if selected_features is not None:
-        selected = [col for col in selected_features if col in tsfel_data.columns]
-        tsfel_data = tsfel_data[selected]
-
-    return tsfel_data
+    return filtrar_columnas_tsfel_seleccionadas(tsfel_data, selected_features)

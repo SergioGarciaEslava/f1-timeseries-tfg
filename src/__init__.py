@@ -1,1 +1,1 @@
-"""F1 telemetry time-series project package."""
+"""Paquete del proyecto de series temporales de telemetria F1."""

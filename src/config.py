@@ -1,12 +1,12 @@
-"""Simple project configuration.
+"""Configuracion simple del proyecto.
 
-Edit this file to control what data is loaded and what phases are executed.
+Edita este fichero para controlar que datos se cargan y que fases se ejecutan.
 """
 
 from pathlib import Path
 
 # -----------------------------------------------------------------------------
-# Paths
+# Rutas
 # -----------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CACHE_DIR = PROJECT_ROOT / "cache"
@@ -22,28 +22,28 @@ EVALUATION_DIR = ARTIFACTS_DIR / "evaluation"
 ANOMALY_DIR = ARTIFACTS_DIR / "anomaly"
 
 # -----------------------------------------------------------------------------
-# Pipeline phases (set True/False in main.py or here)
+# Fases del pipeline
 # -----------------------------------------------------------------------------
 RUN_EXTRACT_PHASE = False
 RUN_BUILD_BASE_PHASE = False
 RUN_TSFEL_SELECTION_PHASE = False
 RUN_BUILD_FINAL_PHASE = False
-RUN_TRAIN_PHASE = True
-RUN_EVALUATION_PHASE = True
+RUN_TRAIN_PHASE = False
+RUN_EVALUATION_PHASE = False
 RUN_ANOMALY_PHASE = False
-RUN_INSPECT_ANOMALY_PHASE = False
+RUN_INSPECT_ANOMALY_PHASE = True
 
 # -----------------------------------------------------------------------------
-# FastF1 extraction setup
+# Configuracion de extraccion con FastF1
 # -----------------------------------------------------------------------------
 YEARS = [2021, 2022, 2023, 2024, 2025]
 
-# Manual mode switch (no CLI):
-# - "PRUEBA": few GPs per year + small lap sample
-# - "COMPLETO": all configured GPs/drivers + full laps
+# Cambio manual de modo, sin CLI:
+# - "PRUEBA": pocos GP por ano y muestra pequena de vueltas
+# - "COMPLETO": todos los GP y pilotos configurados con todas las vueltas
 RUN_MODE = "COMPLETO"
 
-# Keep this list manual and editable. FastF1 race names are passed directly.
+# Manten esta lista manual y editable. Los nombres de carrera se pasan tal cual a FastF1.
 FULL_GPS_BY_YEAR = {
     2021: [
         "Bahrain",
@@ -171,7 +171,7 @@ FULL_GPS_BY_YEAR = {
     ],
 }
 
-# Manual test subset (few GPs per year).
+# Subconjunto manual para pruebas.
 TEST_GPS_BY_YEAR = {
     2021: ["Bahrain", "Monaco", "Abu Dhabi"],
     2022: ["Bahrain", "Monaco", "Abu Dhabi"],
@@ -302,7 +302,7 @@ FULL_DRIVERS_BY_YEAR = {
 
 SESSION_TYPE = "R"
 
-# Active extraction setup based on RUN_MODE.
+# Configuracion de extraccion activa segun RUN_MODE.
 if RUN_MODE == "PRUEBA":
     GPS_BY_YEAR = TEST_GPS_BY_YEAR
     DRIVERS_BY_YEAR = FULL_DRIVERS_BY_YEAR
@@ -316,11 +316,11 @@ elif RUN_MODE == "COMPLETO":
 else:
     raise ValueError("RUN_MODE must be 'PRUEBA' or 'COMPLETO'.")
 
-# Keep only laps with TrackStatus == "1" (green flag), no pit in/out and accurate lap.
+# Conserva solo vueltas con TrackStatus == "1", sin pit in/out y marcadas como precisas.
 CLEAN_TRACK_STATUS = "1"
 
 # -----------------------------------------------------------------------------
-# Time series setup
+# Configuracion de series temporales
 # -----------------------------------------------------------------------------
 SAMPLE_RATE_HZ = 1
 TARGET_SECONDS = 1
@@ -331,7 +331,7 @@ TSFEL_STEP = 1
 TSFEL_INPUT_COLUMNS = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"]
 
 # -----------------------------------------------------------------------------
-# TSFEL feature selection setup
+# Configuracion de seleccion de variables TSFEL
 # -----------------------------------------------------------------------------
 TSFEL_SELECTION_MAX_LAPS = 60
 TSFEL_MAX_NAN_RATIO = 0.30
@@ -340,18 +340,18 @@ TSFEL_MAX_FEATURES = 60
 TSFEL_MIN_MUTUAL_INFO = 0.0001
 
 # -----------------------------------------------------------------------------
-# Training setup
+# Configuracion de entrenamiento
 # -----------------------------------------------------------------------------
 TARGET_COLUMN = "y_delta_d_1s"
 TEST_LAP_RATIO = 0.20
 RANDOM_STATE = 42
 
-# Optional training-only filters on the existing final dataset.
-# They do not rebuild the pipeline; they only limit what train_baseline.py reads.
+# Filtros opcionales sobre el dataset final ya creado.
+# No reconstruyen el pipeline; solo limitan lo que lee train_baseline.py.
 TRAIN_YEARS = [2021, 2022, 2023]
 TRAIN_TSFEL_MAX_FEATURES = 30
 
-# Optional RAM guards for local training on large datasets.
+# Limites opcionales de RAM para entrenamiento local con datasets grandes.
 TRAIN_MAX_ROWS = 300_000
 TEST_MAX_ROWS = 100_000
 RANDOM_FOREST_MAX_SAMPLES = 100_000
@@ -362,11 +362,11 @@ DECISION_TREE_MAX_DEPTH = 12
 RANDOM_FOREST_N_ESTIMATORS = 250
 RANDOM_FOREST_MAX_DEPTH = 18
 
-# Optional advanced model extension.
+# Modelo extra opcional.
 TRAIN_EXTRA_MODEL = False
 
 # -----------------------------------------------------------------------------
-# Anomaly detection setup
+# Configuracion de deteccion de anomalias
 # -----------------------------------------------------------------------------
 ANOMALY_MODEL_NAME = "best"
 ANOMALY_SCORE_TYPE = "absolute_residual"
@@ -378,7 +378,7 @@ ANOMALY_USE_ADWIN = True
 ADWIN_DELTA = 0.002
 ADWIN_CLOCK = 32
 
-# Optional future extensions. Disabled by default.
+# Detectores opcionales. Estan desactivados por defecto.
 ANOMALY_USE_KSWIN = False
 KSWIN_ALPHA = 0.005
 KSWIN_WINDOW_SIZE = 100
@@ -395,4 +395,3 @@ ANOMALY_TIME_SORT_COLUMNS = ["Year", "GP", "Driver", "LapUID", "SampleInLap"]
 ANOMALY_TOP_N = 50
 ANOMALY_PLOTS_TOP_LAPS = 10
 ANOMALY_PLOTS_OUTPUT_DIR = ANOMALY_DIR / "plots"
-ANOMALY_REFERENCE_MODE = "same_driver_same_gp"

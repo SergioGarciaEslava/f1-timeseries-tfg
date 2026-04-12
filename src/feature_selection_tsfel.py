@@ -1,4 +1,4 @@
-"""Phase 3: select TSFEL features with simple filter methods."""
+"""Fase 3: selecciona variables TSFEL con filtros simples."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import tsfel
 from sklearn.feature_selection import mutual_info_regression
 
 from src import config
-from src.data_pipeline import extract_tsfel_features_for_lap
-from src.utils import print_phase
+from src.data_pipeline import extraer_variables_tsfel_por_vuelta
+from src.utils import imprimir_fase
 
 
 BASE_DATASET_FILE = config.INTERIM_DATA_DIR / "base_dataset.parquet"
@@ -20,8 +20,16 @@ SELECTED_FEATURES_FILE = config.FEATURE_SELECTION_DIR / "selected_tsfel_features
 SUMMARY_FILE = config.FEATURE_SELECTION_DIR / "feature_selection_summary.json"
 
 
-def sample_laps(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
-    """Pick a controlled random sample of laps to keep RAM usage under control."""
+def muestrear_vueltas(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
+    """Toma una muestra aleatoria controlada de vueltas para limitar el uso de RAM.
+
+    Recibe:
+        base_data: DataFrame base sobre el que se hace el muestreo.
+        max_laps: Numero maximo de vueltas que se quiere conservar.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     lap_ids = base_data["LapUID"].drop_duplicates()
 
     if len(lap_ids) <= max_laps:
@@ -32,8 +40,15 @@ def sample_laps(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
     return base_data[base_data["LapUID"].isin(selected_laps)].copy()
 
 
-def build_tsfel_matrix(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Extract TSFEL features lap by lap and return feature matrix + target."""
+def construir_matriz_tsfel(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Extrae variables TSFEL vuelta a vuelta y devuelve matriz de variables y target.
+
+    Recibe:
+        sample_data: DataFrame muestreado para la seleccion de variables.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     tsfel_cfg = tsfel.get_features_by_domain("statistical")
 
     feature_chunks: list[pd.DataFrame] = []
@@ -44,7 +59,7 @@ def build_tsfel_matrix(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Seri
         lap_data = lap_data.sort_values("SampleInLap")
 
         try:
-            tsfel_data = extract_tsfel_features_for_lap(
+            tsfel_data = extraer_variables_tsfel_por_vuelta(
                 lap_data,
                 selected_features=None,
                 feature_config=tsfel_cfg,
@@ -79,8 +94,15 @@ def build_tsfel_matrix(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Seri
     return features, target
 
 
-def clean_feature_matrix(features: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """Remove columns with too many NaNs or constant values and fill remaining NaNs."""
+def limpiar_matriz_variables(features: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Elimina columnas con demasiados NaN o constantes y rellena los NaN restantes.
+
+    Recibe:
+        features: Matriz de variables sobre la que se aplican filtros o rankings.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     initial_columns = len(features.columns)
 
     nan_ratio = features.isna().mean()
@@ -103,8 +125,16 @@ def clean_feature_matrix(features: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     return features, summary
 
 
-def correlation_filter(features: pd.DataFrame, threshold: float) -> tuple[pd.DataFrame, list[str]]:
-    """Drop one feature from highly correlated feature pairs."""
+def filtrar_por_correlacion(features: pd.DataFrame, threshold: float) -> tuple[pd.DataFrame, list[str]]:
+    """Elimina una variable de cada par con correlacion alta.
+
+    Recibe:
+        features: Matriz de variables sobre la que se aplican filtros o rankings.
+        threshold: Umbral numerico que se usa en el filtrado.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     if features.empty:
         return features, []
 
@@ -117,8 +147,16 @@ def correlation_filter(features: pd.DataFrame, threshold: float) -> tuple[pd.Dat
     return filtered, columns_to_drop
 
 
-def rank_and_select_features(features: pd.DataFrame, target: pd.Series) -> tuple[pd.DataFrame, list[str]]:
-    """Rank features with MI and correlation with target, then select best subset."""
+def clasificar_y_seleccionar_variables(features: pd.DataFrame, target: pd.Series) -> tuple[pd.DataFrame, list[str]]:
+    """Ordena variables con MI y correlacion con el target y selecciona el mejor subconjunto.
+
+    Recibe:
+        features: Matriz de variables sobre la que se aplican filtros o rankings.
+        target: Serie objetivo asociada a la matriz de variables.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     if features.empty:
         return pd.DataFrame(columns=["feature", "mutual_information", "abs_correlation_with_target"]), []
 
@@ -142,31 +180,38 @@ def rank_and_select_features(features: pd.DataFrame, target: pd.Series) -> tuple
     return ranking, selected
 
 
-def run_tsfel_feature_selection() -> None:
-    """Run TSFEL feature discovery and save ranking + selected features."""
-    print_phase("PHASE 3 - TSFEL FEATURE SELECTION")
+def ejecutar_seleccion_tsfel() -> None:
+    """Ejecuta la seleccion de variables TSFEL y guarda ranking y seleccion final.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
+    imprimir_fase("PHASE 3 - TSFEL FEATURE SELECTION")
 
     if not BASE_DATASET_FILE.exists():
         print(f"Base dataset not found: {BASE_DATASET_FILE}")
         return
 
     base_data = pd.read_parquet(BASE_DATASET_FILE)
-    sample_data = sample_laps(base_data, config.TSFEL_SELECTION_MAX_LAPS)
+    sample_data = muestrear_vueltas(base_data, config.TSFEL_SELECTION_MAX_LAPS)
 
     print(f"Sample rows: {len(sample_data):,}")
     print(f"Sample laps: {sample_data['LapUID'].nunique()}")
 
-    tsfel_features, target = build_tsfel_matrix(sample_data)
+    tsfel_features, target = construir_matriz_tsfel(sample_data)
     if tsfel_features.empty:
         print("TSFEL extraction returned no data.")
         return
 
-    tsfel_features, clean_summary = clean_feature_matrix(tsfel_features)
+    tsfel_features, clean_summary = limpiar_matriz_variables(tsfel_features)
     if tsfel_features.empty:
         print("No TSFEL features left after NaN/constant filtering.")
         return
 
-    tsfel_features, dropped_by_corr = correlation_filter(
+    tsfel_features, dropped_by_corr = filtrar_por_correlacion(
         tsfel_features,
         threshold=config.TSFEL_CORRELATION_THRESHOLD,
     )
@@ -174,7 +219,7 @@ def run_tsfel_feature_selection() -> None:
         print("No TSFEL features left after correlation filtering.")
         return
 
-    ranking, selected = rank_and_select_features(tsfel_features, target.loc[tsfel_features.index])
+    ranking, selected = clasificar_y_seleccionar_variables(tsfel_features, target.loc[tsfel_features.index])
 
     ranking.to_csv(RANKING_FILE, index=False)
     with open(SELECTED_FEATURES_FILE, "w", encoding="utf-8") as file:
@@ -182,7 +227,7 @@ def run_tsfel_feature_selection() -> None:
 
     summary = {
         "sample_rows": int(len(sample_data)),
-        "sample_laps": int(sample_data["LapUID"].nunique()),
+        "muestrear_vueltas": int(sample_data["LapUID"].nunique()),
         "clean_summary": clean_summary,
         "dropped_by_correlation": len(dropped_by_corr),
         "final_ranked_features": int(len(ranking)),
@@ -199,4 +244,4 @@ def run_tsfel_feature_selection() -> None:
 
 
 if __name__ == "__main__":
-    run_tsfel_feature_selection()
+    ejecutar_seleccion_tsfel()

@@ -1,4 +1,4 @@
-"""Phase 5: train baseline regression models with lap-based split."""
+"""Fase 5: entrena modelos baseline de regresion con split por vueltas."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
 from src import config
-from src.utils import print_phase
+from src.utils import imprimir_fase
 
 
 FINAL_DATASET_FILE = config.PROCESSED_DATA_DIR / "final_dataset.parquet"
@@ -27,9 +27,11 @@ PREDICTIONS_FILE = config.ARTIFACTS_DIR / "test_predictions.parquet"
 SPLIT_INFO_FILE = config.ARTIFACTS_DIR / "train_test_laps.json"
 SELECTED_TSFEL_FILE = config.FEATURE_SELECTION_DIR / "selected_tsfel_features.json"
 TSFEL_RANKING_FILE = config.FEATURE_SELECTION_DIR / "tsfel_feature_ranking.csv"
+
 CATEGORICAL_COLUMNS = ["GP", "Driver", "Team", "Compound", "FreshTyre"]
 PREDICTION_INFO_COLUMNS = ["LapUID", "Year", "GP", "Driver", "LapNumber", "SampleInLap"]
 DROP_COLUMNS = ["Time", "SessionTime", "Date"]
+
 TRAIN_MAX_ROWS = getattr(config, "TRAIN_MAX_ROWS", None)
 TEST_MAX_ROWS = getattr(config, "TEST_MAX_ROWS", None)
 LINEAR_SCALING_MAX_ROWS = getattr(config, "LINEAR_SCALING_MAX_ROWS", None)
@@ -39,8 +41,15 @@ TRAIN_YEARS = getattr(config, "TRAIN_YEARS", None)
 TRAIN_TSFEL_MAX_FEATURES = getattr(config, "TRAIN_TSFEL_MAX_FEATURES", None)
 
 
-def get_dataset_filters(lap_ids: list[str] | None = None) -> list[tuple[str, str, object]] | None:
-    """Build parquet filters for the requested training subset."""
+def obtener_filtros_dataset(lap_ids: list[str] | None = None) -> list[tuple[str, str, object]] | None:
+    """Construye filtros parquet para el subconjunto pedido.
+
+    Recibe:
+        lap_ids: Lista de identificadores de vuelta que se quiere cargar o filtrar.
+
+    Devuelve:
+        Una lista con los elementos resultantes o `None` si no hay resultado.
+    """
     filters: list[tuple[str, str, object]] = []
 
     if TRAIN_YEARS:
@@ -51,8 +60,43 @@ def get_dataset_filters(lap_ids: list[str] | None = None) -> list[tuple[str, str
     return filters or None
 
 
-def load_ranked_tsfel_feature_names() -> list[str] | None:
-    """Load TSFEL feature names in ranking order to allow train-time trimming."""
+def cargar_metadatos_division(lap_ids: list[str]) -> pd.DataFrame:
+    """Carga el numero de filas por vuelta y su ano para muestrear sin leer todas las columnas.
+
+    Recibe:
+        lap_ids: Lista de identificadores de vuelta que se quiere cargar o filtrar.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
+    metadata = pd.read_parquet(
+        FINAL_DATASET_FILE,
+        columns=["LapUID", "Year", config.TARGET_COLUMN],
+        filters=obtener_filtros_dataset(lap_ids),
+    )
+    metadata = metadata.replace([np.inf, -np.inf], np.nan)
+    metadata = metadata.dropna(subset=[config.TARGET_COLUMN])
+
+    lap_metadata = (
+        metadata.groupby("LapUID", sort=False)
+        .agg(
+            Year=("Year", "first"),
+            row_count=(config.TARGET_COLUMN, "size"),
+        )
+        .reset_index()
+    )
+    return lap_metadata
+
+
+def cargar_nombres_tsfel_clasificados() -> list[str] | None:
+    """Carga el ranking TSFEL para recortar variables en entrenamiento.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        Una lista de cadenas con el resultado o `None` si no hay resultado.
+    """
     if TSFEL_RANKING_FILE.exists():
         ranking = pd.read_csv(TSFEL_RANKING_FILE)
         if "feature" in ranking.columns:
@@ -69,15 +113,22 @@ def load_ranked_tsfel_feature_names() -> list[str] | None:
     return None
 
 
-def split_by_lap() -> tuple[list[str], list[str]]:
-    """Split dataset into train and test using full LapUID groups."""
+def dividir_por_vuelta() -> tuple[list[str], list[str]]:
+    """Divide el dataset en train y test usando grupos completos de LapUID.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        Una tupla con los valores generados por la funcion.
+    """
     lap_ids = pd.read_parquet(
         FINAL_DATASET_FILE,
         columns=["LapUID"],
-        filters=get_dataset_filters(),
+        filters=obtener_filtros_dataset(),
     )["LapUID"].drop_duplicates()
     if len(lap_ids) < 2:
-        raise ValueError("At least 2 laps are required for train/test split.")
+        raise ValueError("Se necesitan al menos 2 vueltas para hacer el split train/test.")
 
     test_lap_count = max(1, int(round(len(lap_ids) * config.TEST_LAP_RATIO)))
     test_lap_count = min(test_lap_count, len(lap_ids) - 1)
@@ -92,21 +143,40 @@ def split_by_lap() -> tuple[list[str], list[str]]:
     return sorted(train_laps.tolist()), sorted(test_laps.tolist())
 
 
-def save_split_info(
+def guardar_informacion_division(
     train_laps: list[str],
     test_laps: list[str],
     train_rows: int,
     test_rows: int,
     sampled_train_rows: int,
     sampled_test_rows: int,
+    sampled_train_laps: list[str],
+    sampled_test_laps: list[str],
 ) -> None:
-    """Persist the train/test lap split for later reuse."""
+    """Guarda en disco el split por vueltas y el muestreo aplicado.
 
+    Recibe:
+        train_laps: Lista de vueltas asignadas al entrenamiento.
+        test_laps: Lista de vueltas asignadas al test.
+        train_rows: Numero de filas disponibles para entrenar.
+        test_rows: Numero total de filas del conjunto de test.
+        sampled_train_rows: Numero de filas conservadas tras el muestreo de entrenamiento.
+        sampled_test_rows: Numero de filas conservadas tras el muestreo de test.
+        sampled_train_laps: Vueltas finalmente usadas en entrenamiento.
+        sampled_test_laps: Vueltas finalmente usadas en test.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
     split_info = {
         "train_laps": train_laps,
         "test_laps": test_laps,
+        "sampled_train_laps": sampled_train_laps,
+        "sampled_test_laps": sampled_test_laps,
         "train_lap_count": int(len(train_laps)),
         "test_lap_count": int(len(test_laps)),
+        "sampled_train_lap_count": int(len(sampled_train_laps)),
+        "sampled_test_lap_count": int(len(sampled_test_laps)),
         "train_rows": int(train_rows),
         "test_rows": int(test_rows),
         "sampled_train_rows": int(sampled_train_rows),
@@ -119,123 +189,220 @@ def save_split_info(
         json.dump(split_info, file, indent=2)
 
 
-def get_training_columns() -> list[str]:
-    """Read parquet schema and skip columns that training never uses."""
+def obtener_columnas_entrenamiento() -> list[str]:
+    """Lee el esquema parquet y descarta columnas que no usa entrenamiento.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        Una lista de cadenas con el resultado.
+    """
     schema_columns = pq.ParquetFile(FINAL_DATASET_FILE).schema.names
     columns = [column for column in schema_columns if column not in DROP_COLUMNS]
 
     if not TRAIN_TSFEL_MAX_FEATURES:
         return columns
 
-    ranked_tsfel_features = load_ranked_tsfel_feature_names()
+    ranked_tsfel_features = cargar_nombres_tsfel_clasificados()
     if not ranked_tsfel_features:
-        print("TSFEL feature limit ignored: ranking/selection file not found.")
+        print("Se ignora el limite TSFEL: no existe ranking o seleccion previa.")
         return columns
 
     selected_tsfel = set(ranked_tsfel_features[:TRAIN_TSFEL_MAX_FEATURES])
     trimmed_columns: list[str] = []
 
-    for column in columns:
-        if column in selected_tsfel:
-            trimmed_columns.append(column)
+    for column_name in columns:
+        if column_name in selected_tsfel:
+            trimmed_columns.append(column_name)
             continue
 
-        if column in ranked_tsfel_features:
+        if column_name in ranked_tsfel_features:
             continue
 
-        trimmed_columns.append(column)
+        trimmed_columns.append(column_name)
 
     print(
-        f"Training with {len(selected_tsfel):,} TSFEL features "
-        f"(top {TRAIN_TSFEL_MAX_FEATURES} from saved ranking)."
+        f"Entrenando con {len(selected_tsfel):,} variables TSFEL "
+        f"(top {TRAIN_TSFEL_MAX_FEATURES} del ranking guardado)."
     )
     return trimmed_columns
 
 
-def load_split_frame(lap_ids: list[str], columns: list[str]) -> pd.DataFrame:
-    """Load one dataset split directly from parquet without materializing the full table."""
+def cargar_tabla_division(lap_ids: list[str], columns: list[str]) -> pd.DataFrame:
+    """Carga un split desde parquet sin materializar el dataset completo.
+
+    Recibe:
+        lap_ids: Lista de identificadores de vuelta que se quiere cargar o filtrar.
+        columns: Columnas que se deben leer desde parquet.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     data = pd.read_parquet(
         FINAL_DATASET_FILE,
         columns=columns,
-        filters=get_dataset_filters(lap_ids),
+        filters=obtener_filtros_dataset(lap_ids),
     )
     data = data.replace([np.inf, -np.inf], np.nan)
     data = data.dropna(subset=[config.TARGET_COLUMN]).copy()
 
-    for column in data.select_dtypes(include=["bool"]).columns:
-        data[column] = data[column].astype("int8")
+    for column_name in data.select_dtypes(include=["bool"]).columns:
+        data[column_name] = data[column_name].astype("int8")
 
     float_columns = data.select_dtypes(include=["float64"]).columns
     if len(float_columns) > 0:
         data[float_columns] = data[float_columns].astype("float32")
 
     int_columns = data.select_dtypes(include=["int64"]).columns
-    for column in int_columns:
-        data[column] = pd.to_numeric(data[column], downcast="integer")
+    for column_name in int_columns:
+        data[column_name] = pd.to_numeric(data[column_name], downcast="integer")
 
-    for column in data.select_dtypes(include=["object"]).columns:
-        fill_value = "" if column == "LapUID" else "Unknown"
-        data[column] = data[column].fillna(fill_value)
+    for column_name in data.select_dtypes(include=["object"]).columns:
+        fill_value = "" if column_name == "LapUID" else "Unknown"
+        data[column_name] = data[column_name].fillna(fill_value)
 
-    for column in CATEGORICAL_COLUMNS:
-        if column in data.columns:
-            data[column] = data[column].astype("string").fillna("Unknown")
+    for column_name in CATEGORICAL_COLUMNS:
+        if column_name in data.columns:
+            data[column_name] = data[column_name].astype("string").fillna("Unknown")
 
-    data = data.fillna(0)
-    return data
+    return data.fillna(0)
 
 
-def sample_rows(data: pd.DataFrame, max_rows: int | None, split_name: str) -> pd.DataFrame:
-    """Cap the split size when the dataset is too large for local RAM."""
-    if max_rows is None or len(data) <= max_rows:
-        return data.reset_index(drop=True)
+def _elegir_vueltas_para_objetivo(lap_metadata: pd.DataFrame, target_rows: int, seed: int) -> tuple[list[str], int]:
+    """Selecciona vueltas completas hasta aproximarse al objetivo de filas.
+
+    Recibe:
+        lap_metadata: Tabla con metadatos y tamano de cada vuelta.
+        target_rows: Numero objetivo de filas que se quiere aproximar.
+        seed: Semilla aleatoria usada para muestrear.
+
+    Devuelve:
+        Una tupla con los valores generados por la funcion.
+    """
+    if lap_metadata.empty:
+        return [], 0
+
+    shuffled = lap_metadata.sample(frac=1.0, random_state=seed).reset_index(drop=True)
+    selected_laps: list[str] = []
+    selected_rows = 0
+
+    for _, lap_row in shuffled.iterrows():
+        lap_uid = str(lap_row["LapUID"])
+        lap_rows = int(lap_row["row_count"])
+
+        if selected_laps and selected_rows >= target_rows:
+            break
+
+        selected_laps.append(lap_uid)
+        selected_rows += lap_rows
+
+    return selected_laps, selected_rows
+
+
+def muestrear_vueltas_por_ano(
+    lap_metadata: pd.DataFrame,
+    max_rows: int | None,
+    split_name: str,
+) -> tuple[list[str], int]:
+    """Recorta por vueltas completas y mantiene representacion de cada ano.
+
+    Recibe:
+        lap_metadata: Tabla con metadatos y tamano de cada vuelta.
+        max_rows: Numero entero de entrada en `max_rows` Puede ser `None`.
+        split_name: Nombre del subconjunto que se esta procesando.
+
+    Devuelve:
+        Una tupla con los valores generados por la funcion.
+    """
+    total_rows = int(lap_metadata["row_count"].sum()) if not lap_metadata.empty else 0
+    if max_rows is None or total_rows <= max_rows:
+        return sorted(lap_metadata["LapUID"].astype(str).tolist()), total_rows
 
     print(
-        f"{split_name} split sampled from {len(data):,} to {max_rows:,} rows "
-        "to keep memory usage under control."
+        f"El split {split_name} se reduce de {total_rows:,} a unas {max_rows:,} filas "
+        "muestreando vueltas completas y manteniendo anos."
     )
 
-    sampled = data.sample(n=max_rows, random_state=config.RANDOM_STATE)
-    sort_columns = [column for column in ["LapUID", "SampleInLap"] if column in sampled.columns]
-    if sort_columns:
-        sampled = sampled.sort_values(sort_columns)
+    selected_laps: list[str] = []
+    selected_rows = 0
+    remaining_groups: list[pd.DataFrame] = []
 
-    return sampled.reset_index(drop=True)
+    for year_offset, (year, year_frame) in enumerate(lap_metadata.groupby("Year", sort=True), start=1):
+        year_rows = int(year_frame["row_count"].sum())
+        year_target = max(1, int(round(max_rows * year_rows / total_rows)))
+        year_laps, year_selected_rows = _elegir_vueltas_para_objetivo(
+            year_frame,
+            target_rows=year_target,
+            seed=config.RANDOM_STATE + year_offset,
+        )
+        selected_laps.extend(year_laps)
+        selected_rows += year_selected_rows
+        remaining_groups.append(year_frame[~year_frame["LapUID"].isin(year_laps)])
+
+    if selected_rows < max_rows and remaining_groups:
+        remaining_laps = pd.concat(remaining_groups, ignore_index=True)
+        extra_laps, extra_rows = _elegir_vueltas_para_objetivo(
+            remaining_laps,
+            target_rows=max_rows - selected_rows,
+            seed=config.RANDOM_STATE + 10_000,
+        )
+        selected_laps.extend(extra_laps)
+        selected_rows += extra_rows
+
+    return sorted(set(selected_laps)), selected_rows
 
 
-def prepare_features(
+def preparar_variables(
     train_data: pd.DataFrame,
     test_data: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, pd.DataFrame]:
-    """Build clean feature matrices and target vectors for train/test."""
+    """Prepara variables, target y metadatos para train y test.
+
+    Recibe:
+        train_data: DataFrame del subconjunto de entrenamiento.
+        test_data: DataFrame del subconjunto de test.
+
+    Devuelve:
+        Un `DataFrame` con el resultado de la operacion.
+    """
     drop_columns = ["LapUID", config.TARGET_COLUMN]
 
-    train_features = train_data.drop(columns=[col for col in drop_columns if col in train_data.columns])
-    test_features = test_data.drop(columns=[col for col in drop_columns if col in test_data.columns])
+    train_features = train_data.drop(columns=[column for column in drop_columns if column in train_data.columns])
+    test_features = test_data.drop(columns=[column for column in drop_columns if column in test_data.columns])
 
     y_train = train_data[config.TARGET_COLUMN].astype("float32")
     y_test = test_data[config.TARGET_COLUMN].astype("float32")
 
-    use_categorical = [col for col in CATEGORICAL_COLUMNS if col in train_features.columns]
+    categorical_in_use = [column for column in CATEGORICAL_COLUMNS if column in train_features.columns]
 
-    for column in use_categorical:
-        train_values = train_features[column].astype("string").fillna("Unknown")
-        test_values = test_features[column].astype("string").fillna("Unknown")
+    for column_name in categorical_in_use:
+        train_values = train_features[column_name].astype("string").fillna("Unknown")
+        test_values = test_features[column_name].astype("string").fillna("Unknown")
         categories = pd.Index(train_values.unique()).union(pd.Index(test_values.unique()))
 
-        train_features[column] = pd.Categorical(train_values, categories=categories)
-        test_features[column] = pd.Categorical(test_values, categories=categories)
+        train_features[column_name] = pd.Categorical(train_values, categories=categories)
+        test_features[column_name] = pd.Categorical(test_values, categories=categories)
 
-    train_features = pd.get_dummies(train_features, columns=use_categorical, drop_first=False, dtype=np.int8)
-    test_features = pd.get_dummies(test_features, columns=use_categorical, drop_first=False, dtype=np.int8)
-    test_features = test_features.reindex(columns=train_features.columns, fill_value=0)
+    encoded_train = pd.get_dummies(train_features, columns=categorical_in_use, drop_first=False, dtype=np.int8)
+    encoded_test = pd.get_dummies(test_features, columns=categorical_in_use, drop_first=False, dtype=np.int8)
+    encoded_test = encoded_test.reindex(columns=encoded_train.columns, fill_value=0)
 
-    test_info = test_data[[column for column in PREDICTION_INFO_COLUMNS if column in test_data.columns]].copy()
-    return train_features, test_features, y_train, y_test, test_info
+    available_info_columns = [column for column in PREDICTION_INFO_COLUMNS if column in test_data.columns]
+    test_info = test_data[available_info_columns].copy()
+    return encoded_train, encoded_test, y_train, y_test, test_info
 
 
-def compute_metrics(y_true: pd.Series, y_pred: np.ndarray) -> dict:
-    """Compute standard regression metrics."""
+def calcular_metricas(y_true: pd.Series, y_pred: np.ndarray) -> dict:
+    """Calcula metricas de regresion estandar.
+
+    Recibe:
+        y_true: Valores reales del objetivo.
+        y_pred: Predicciones generadas por el modelo.
+
+    Devuelve:
+        Un diccionario con los datos generados.
+    """
     mse = mean_squared_error(y_true, y_pred)
     return {
         "MAE": float(mean_absolute_error(y_true, y_pred)),
@@ -245,64 +412,15 @@ def compute_metrics(y_true: pd.Series, y_pred: np.ndarray) -> dict:
     }
 
 
-def run_training() -> None:
-    """Train baseline models and save metrics, predictions and model artifacts."""
-    print_phase("PHASE 5 - TRAIN BASELINES")
+def construir_modelos(train_rows: int) -> dict[str, object]:
+    """Construye los modelos configurados para entrenamiento.
 
-    if not FINAL_DATASET_FILE.exists():
-        print(f"Final dataset not found: {FINAL_DATASET_FILE}")
-        return
+    Recibe:
+        train_rows: Numero de filas disponibles para entrenar.
 
-    if TRAIN_YEARS:
-        print(f"Training subset years: {list(TRAIN_YEARS)}")
-
-    train_laps, test_laps = split_by_lap()
-    columns = get_training_columns()
-
-    train_data = load_split_frame(train_laps, columns)
-    test_data = load_split_frame(test_laps, columns)
-
-    if train_data.empty or test_data.empty:
-        print("Train/test split is empty after loading the final dataset.")
-        return
-
-    full_train_rows = len(train_data)
-    full_test_rows = len(test_data)
-
-    train_data = sample_rows(train_data, TRAIN_MAX_ROWS, "Train")
-    test_data = sample_rows(test_data, TEST_MAX_ROWS, "Test")
-
-    save_split_info(
-        train_laps=train_laps,
-        test_laps=test_laps,
-        train_rows=full_train_rows,
-        test_rows=full_test_rows,
-        sampled_train_rows=len(train_data),
-        sampled_test_rows=len(test_data),
-    )
-
-    X_train, X_test, y_train, y_test, test_info = prepare_features(train_data, test_data)
-    del train_data
-    del test_data
-    gc.collect()
-
-    use_scaling = config.LINEAR_REGRESSION_USE_SCALING and (
-        LINEAR_SCALING_MAX_ROWS is None or len(X_train) <= LINEAR_SCALING_MAX_ROWS
-    )
-    scaler = StandardScaler(copy=False)
-    if config.LINEAR_REGRESSION_USE_SCALING and LINEAR_SCALING_MAX_ROWS is not None and not use_scaling:
-        print(
-            f"Skipping StandardScaler because the train split has {len(X_train):,} rows. "
-            f"Set config.LINEAR_SCALING_MAX_ROWS higher if you want to force scaling."
-        )
-
-    if use_scaling:
-        X_train_scaled = scaler.fit_transform(X_train)
-        X_test_scaled = scaler.transform(X_test)
-    else:
-        X_train_scaled = X_train
-        X_test_scaled = X_test
-
+    Devuelve:
+        Un diccionario con los datos generados.
+    """
     models: dict[str, object] = {
         "LinearRegression": LinearRegression(),
         "DecisionTree": DecisionTreeRegressor(
@@ -314,48 +432,157 @@ def run_training() -> None:
             max_depth=config.RANDOM_FOREST_MAX_DEPTH,
             random_state=config.RANDOM_STATE,
             n_jobs=RANDOM_FOREST_N_JOBS,
-            max_samples=min(RANDOM_FOREST_MAX_SAMPLES, len(X_train)) if RANDOM_FOREST_MAX_SAMPLES else None,
+            max_samples=min(RANDOM_FOREST_MAX_SAMPLES, train_rows) if RANDOM_FOREST_MAX_SAMPLES else None,
         ),
     }
 
-    if config.TRAIN_EXTRA_MODEL:
-        try:
-            from xgboost import XGBRegressor
+    if not config.TRAIN_EXTRA_MODEL:
+        return models
 
-            models["XGBoost"] = XGBRegressor(
-                n_estimators=300,
-                max_depth=8,
-                learning_rate=0.05,
-                subsample=0.8,
-                colsample_bytree=0.8,
-                random_state=config.RANDOM_STATE,
-                objective="reg:squarederror",
-            )
-        except Exception as error:
-            print(f"Extra model skipped: {error}")
+    try:
+        from xgboost import XGBRegressor
 
-    metrics_rows = []
+        models["XGBoost"] = XGBRegressor(
+            n_estimators=300,
+            max_depth=8,
+            learning_rate=0.05,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            random_state=config.RANDOM_STATE,
+            objective="reg:squarederror",
+        )
+    except Exception as error:
+        print(f"Modelo extra descartado: {error}")
+
+    return models
+
+
+def entrenar_y_predecir_modelo(
+    model_name: str,
+    model: object,
+    x_train: pd.DataFrame,
+    x_test: pd.DataFrame,
+    x_train_scaled,
+    x_test_scaled,
+    y_train: pd.Series,
+) -> np.ndarray:
+    """Entrena un modelo y devuelve sus predicciones sobre test.
+
+    Recibe:
+        model_name: Nombre del modelo que se quiere usar.
+        model: Instancia del modelo que se quiere entrenar o usar.
+        x_train: Matriz de entrenamiento sin escalar o ya codificada.
+        x_test: Matriz de test sin escalar o ya codificada.
+        x_train_scaled: Matriz de entrenamiento escalada.
+        x_test_scaled: Matriz de test escalada.
+        y_train: Serie objetivo del entrenamiento.
+
+    Devuelve:
+        Resultado tipado como `np.ndarray`.
+    """
+    if model_name == "LinearRegression" and config.LINEAR_REGRESSION_USE_SCALING:
+        model.fit(x_train_scaled, y_train)
+        return model.predict(x_test_scaled)
+
+    model.fit(x_train, y_train)
+    return model.predict(x_test)
+
+
+def ejecutar_entrenamiento() -> None:
+    """Entrena modelos baseline y guarda metricas, predicciones y artefactos.
+
+    Recibe:
+        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
+    imprimir_fase("PHASE 5 - TRAIN BASELINES")
+
+    if not FINAL_DATASET_FILE.exists():
+        print(f"No existe el dataset final: {FINAL_DATASET_FILE}")
+        return
+
+    if TRAIN_YEARS:
+        print(f"Anos usados en entrenamiento: {list(TRAIN_YEARS)}")
+
+    train_laps, test_laps = dividir_por_vuelta()
+    train_metadata = cargar_metadatos_division(train_laps)
+    test_metadata = cargar_metadatos_division(test_laps)
+
+    full_train_rows = int(train_metadata["row_count"].sum())
+    full_test_rows = int(test_metadata["row_count"].sum())
+
+    sampled_train_laps, sampled_train_rows = muestrear_vueltas_por_ano(train_metadata, TRAIN_MAX_ROWS, "train")
+    sampled_test_laps, sampled_test_rows = muestrear_vueltas_por_ano(test_metadata, TEST_MAX_ROWS, "test")
+
+    training_columns = obtener_columnas_entrenamiento()
+
+    train_data = cargar_tabla_division(sampled_train_laps, training_columns)
+    test_data = cargar_tabla_division(sampled_test_laps, training_columns)
+
+    if train_data.empty or test_data.empty:
+        print("El split train/test queda vacio tras cargar el dataset final.")
+        return
+
+    guardar_informacion_division(
+        train_laps=train_laps,
+        test_laps=test_laps,
+        train_rows=full_train_rows,
+        test_rows=full_test_rows,
+        sampled_train_rows=len(train_data),
+        sampled_test_rows=len(test_data),
+        sampled_train_laps=sampled_train_laps,
+        sampled_test_laps=sampled_test_laps,
+    )
+
+    x_train, x_test, y_train, y_test, test_info = preparar_variables(train_data, test_data)
+    del train_data
+    del test_data
+    gc.collect()
+
+    use_scaling = config.LINEAR_REGRESSION_USE_SCALING and (
+        LINEAR_SCALING_MAX_ROWS is None or len(x_train) <= LINEAR_SCALING_MAX_ROWS
+    )
+
+    scaler = StandardScaler(copy=False)
+    if config.LINEAR_REGRESSION_USE_SCALING and LINEAR_SCALING_MAX_ROWS is not None and not use_scaling:
+        print(
+            f"Se omite StandardScaler porque train tiene {len(x_train):,} filas. "
+            f"Sube config.LINEAR_SCALING_MAX_ROWS si quieres forzar escalado."
+        )
+
+    if use_scaling:
+        x_train_scaled = scaler.fit_transform(x_train)
+        x_test_scaled = scaler.transform(x_test)
+    else:
+        x_train_scaled = x_train
+        x_test_scaled = x_test
+
+    models = construir_modelos(len(x_train))
+
+    metrics_rows: list[dict[str, object]] = []
     predictions = test_info.copy()
     predictions["y_true"] = y_test.values
 
     for model_name, model in models.items():
-        print(f"Training model: {model_name}")
+        print(f"Entrenando modelo: {model_name}")
+        y_pred = entrenar_y_predecir_modelo(
+            model_name=model_name,
+            model=model,
+            x_train=x_train,
+            x_test=x_test,
+            x_train_scaled=x_train_scaled,
+            x_test_scaled=x_test_scaled,
+            y_train=y_train,
+        )
 
-        if model_name == "LinearRegression" and config.LINEAR_REGRESSION_USE_SCALING:
-            model.fit(X_train_scaled, y_train)
-            y_pred = model.predict(X_test_scaled)
-        else:
-            model.fit(X_train, y_train)
-            y_pred = model.predict(X_test)
-
-        metrics = compute_metrics(y_test, y_pred)
+        metrics = calcular_metricas(y_test, y_pred)
         metrics["model"] = model_name
         metrics_rows.append(metrics)
 
         predictions[f"y_pred_{model_name}"] = y_pred
-
-        model_path = config.MODELS_DIR / f"{model_name}.joblib"
-        joblib.dump(model, model_path)
+        joblib.dump(model, config.MODELS_DIR / f"{model_name}.joblib")
 
     if config.LINEAR_REGRESSION_USE_SCALING:
         joblib.dump(scaler, config.MODELS_DIR / "linear_scaler.joblib")
@@ -365,11 +592,11 @@ def run_training() -> None:
     metrics_df.to_json(METRICS_JSON_FILE, orient="records", indent=2)
     predictions.to_parquet(PREDICTIONS_FILE, index=False)
 
-    print(f"Saved metrics CSV: {METRICS_CSV_FILE}")
-    print(f"Saved metrics JSON: {METRICS_JSON_FILE}")
-    print(f"Saved predictions: {PREDICTIONS_FILE}")
-    print(f"Saved models in: {config.MODELS_DIR}")
+    print(f"CSV de metricas guardado en: {METRICS_CSV_FILE}")
+    print(f"JSON de metricas guardado en: {METRICS_JSON_FILE}")
+    print(f"Predicciones guardadas en: {PREDICTIONS_FILE}")
+    print(f"Modelos guardados en: {config.MODELS_DIR}")
 
 
 if __name__ == "__main__":
-    run_training()
+    ejecutar_entrenamiento()
