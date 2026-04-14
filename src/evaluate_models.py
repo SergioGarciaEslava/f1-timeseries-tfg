@@ -9,7 +9,6 @@ import seaborn as sns
 from src import config
 from src.utils import imprimir_fase
 
-
 METRICS_CSV_FILE = config.ARTIFACTS_DIR / "model_results.csv"
 PREDICTIONS_FILE = config.ARTIFACTS_DIR / "test_predictions.parquet"
 SUMMARY_TABLE_FILE = config.EVALUATION_DIR / "model_comparison.csv"
@@ -93,7 +92,9 @@ def crear_grafico_dispersion(predictions: pd.DataFrame) -> None:
 
         min_value = min(predictions["y_true"].min(), predictions[pred_col].min())
         max_value = max(predictions["y_true"].max(), predictions[pred_col].max())
-        ax.plot([min_value, max_value], [min_value, max_value], color="red", linestyle="--")
+        ax.plot(
+            [min_value, max_value], [min_value, max_value], color="red", linestyle="--"
+        )
 
         ax.set_title(model_name)
         ax.set_xlabel("Real")

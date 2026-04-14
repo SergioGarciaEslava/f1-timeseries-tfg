@@ -20,7 +20,6 @@ from src.data_pipeline import (
 )
 from src.utils import asegurar_directorios, listar_archivos_parquet, imprimir_fase
 
-
 BASE_DATASET_FILE = config.INTERIM_DATA_DIR / "base_dataset.parquet"
 FINAL_DATASET_FILE = config.PROCESSED_DATA_DIR / "final_dataset.parquet"
 SELECTED_TSFEL_FILE = config.FEATURE_SELECTION_DIR / "selected_tsfel_features.json"
@@ -43,7 +42,9 @@ class _EscritorParquetPorBloques:
             No devuelve ningun valor. Deja preparada la instancia para escribir parquet por bloques.
         """
         self.output_file = output_file
-        self.temp_file = output_file.with_name(f"{output_file.stem}.tmp{output_file.suffix}")
+        self.temp_file = output_file.with_name(
+            f"{output_file.stem}.tmp{output_file.suffix}"
+        )
         self.writer: pq.ParquetWriter | None = None
         self.rows_written = 0
         self.target_rows = target_rows
@@ -234,7 +235,9 @@ def normalizar_tipos_y_valores_faltantes(data: pd.DataFrame) -> pd.DataFrame:
     normalized_data = data.copy().ffill()
 
     if "Rainfall" in normalized_data.columns:
-        normalized_data["Rainfall"] = normalizar_serie_binaria(normalized_data["Rainfall"])
+        normalized_data["Rainfall"] = normalizar_serie_binaria(
+            normalized_data["Rainfall"]
+        )
 
     numeric_columns = normalized_data.select_dtypes(include=["number"]).columns
     if len(numeric_columns) > 0:
@@ -246,7 +249,9 @@ def normalizar_tipos_y_valores_faltantes(data: pd.DataFrame) -> pd.DataFrame:
 
     bool_columns = normalized_data.select_dtypes(include=["bool"]).columns
     for column_name in bool_columns:
-        normalized_data[column_name] = normalized_data[column_name].fillna(False).astype("int8")
+        normalized_data[column_name] = (
+            normalized_data[column_name].fillna(False).astype("int8")
+        )
 
     return normalized_data
 
@@ -362,7 +367,9 @@ def cargar_variables_tsfel_seleccionadas() -> list[str] | None:
         Una lista de cadenas con el resultado o `None` si no hay resultado.
     """
     if not SELECTED_TSFEL_FILE.exists():
-        print("No existe selected_tsfel_features.json. Se usaran todas las variables TSFEL.")
+        print(
+            "No existe selected_tsfel_features.json. Se usaran todas las variables TSFEL."
+        )
         return None
 
     with open(SELECTED_TSFEL_FILE, "r", encoding="utf-8") as file:
@@ -424,7 +431,9 @@ def construir_dataset_final() -> Path | None:
     print("Anadiendo TSFEL vuelta a vuelta...")
 
     try:
-        for lap_index, (lap_uid, lap_data) in enumerate(_iterar_vueltas_desde_parquet(BASE_DATASET_FILE), start=1):
+        for lap_index, (lap_uid, lap_data) in enumerate(
+            _iterar_vueltas_desde_parquet(BASE_DATASET_FILE), start=1
+        ):
             try:
                 final_lap_data = construir_datos_finales_vuelta(
                     lap_data,

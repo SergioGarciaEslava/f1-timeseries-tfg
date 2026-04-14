@@ -9,22 +9,24 @@ import joblib
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import RandomForestRegressor, HistGradientBoostingRegressor
+from lightgbm import LGBMRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GroupKFold, train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
+from xgboost import XGBRegressor
 
 from src import config
 from src.utils import imprimir_fase
-
 
 FINAL_DATASET_FILE = config.PROCESSED_DATA_DIR / "final_dataset.parquet"
 METRICS_CSV_FILE = config.ARTIFACTS_DIR / "model_results.csv"
 METRICS_JSON_FILE = config.ARTIFACTS_DIR / "model_results.json"
 PREDICTIONS_FILE = config.ARTIFACTS_DIR / "test_predictions.parquet"
 SPLIT_INFO_FILE = config.ARTIFACTS_DIR / "train_test_laps.json"
+CV_RESULTS_FILE = config.ARTIFACTS_DIR / "cv_results.csv"
 SELECTED_TSFEL_FILE = config.FEATURE_SELECTION_DIR / "selected_tsfel_features.json"
 TSFEL_RANKING_FILE = config.FEATURE_SELECTION_DIR / "tsfel_feature_ranking.csv"
 
@@ -39,9 +41,13 @@ RANDOM_FOREST_MAX_SAMPLES = getattr(config, "RANDOM_FOREST_MAX_SAMPLES", None)
 RANDOM_FOREST_N_JOBS = getattr(config, "RANDOM_FOREST_N_JOBS", -1)
 TRAIN_YEARS = getattr(config, "TRAIN_YEARS", None)
 TRAIN_TSFEL_MAX_FEATURES = getattr(config, "TRAIN_TSFEL_MAX_FEATURES", None)
+CV_MAX_ROWS = getattr(config, "CV_MAX_ROWS", None)
+RUN_CV = getattr(config, "RUN_CV", True)
 
 
-def obtener_filtros_dataset(lap_ids: list[str] | None = None) -> list[tuple[str, str, object]] | None:
+def obtener_filtros_dataset(
+    lap_ids: list[str] | None = None,
+) -> list[tuple[str, str, object]] | None:
     """Construye filtros parquet para el subconjunto pedido.
 
     Recibe:
@@ -128,7 +134,9 @@ def dividir_por_vuelta() -> tuple[list[str], list[str]]:
         filters=obtener_filtros_dataset(),
     )["LapUID"].drop_duplicates()
     if len(lap_ids) < 2:
-        raise ValueError("Se necesitan al menos 2 vueltas para hacer el split train/test.")
+        raise ValueError(
+            "Se necesitan al menos 2 vueltas para hacer el split train/test."
+        )
 
     test_lap_count = max(1, int(round(len(lap_ids) * config.TEST_LAP_RATIO)))
     test_lap_count = min(test_lap_count, len(lap_ids) - 1)
@@ -269,7 +277,9 @@ def cargar_tabla_division(lap_ids: list[str], columns: list[str]) -> pd.DataFram
     return data.fillna(0)
 
 
-def _elegir_vueltas_para_objetivo(lap_metadata: pd.DataFrame, target_rows: int, seed: int) -> tuple[list[str], int]:
+def _elegir_vueltas_para_objetivo(
+    lap_metadata: pd.DataFrame, target_rows: int, seed: int
+) -> tuple[list[str], int]:
     """Selecciona vueltas completas hasta aproximarse al objetivo de filas.
 
     Recibe:
@@ -328,7 +338,9 @@ def muestrear_vueltas_por_ano(
     selected_rows = 0
     remaining_groups: list[pd.DataFrame] = []
 
-    for year_offset, (year, year_frame) in enumerate(lap_metadata.groupby("Year", sort=True), start=1):
+    for year_offset, (year, year_frame) in enumerate(
+        lap_metadata.groupby("Year", sort=True), start=1
+    ):
         year_rows = int(year_frame["row_count"].sum())
         year_target = max(1, int(round(max_rows * year_rows / total_rows)))
         year_laps, year_selected_rows = _elegir_vueltas_para_objetivo(
@@ -368,27 +380,43 @@ def preparar_variables(
     """
     drop_columns = ["LapUID", config.TARGET_COLUMN]
 
-    train_features = train_data.drop(columns=[column for column in drop_columns if column in train_data.columns])
-    test_features = test_data.drop(columns=[column for column in drop_columns if column in test_data.columns])
+    train_features = train_data.drop(
+        columns=[column for column in drop_columns if column in train_data.columns]
+    )
+    test_features = test_data.drop(
+        columns=[column for column in drop_columns if column in test_data.columns]
+    )
 
     y_train = train_data[config.TARGET_COLUMN].astype("float32")
     y_test = test_data[config.TARGET_COLUMN].astype("float32")
 
-    categorical_in_use = [column for column in CATEGORICAL_COLUMNS if column in train_features.columns]
+    categorical_in_use = [
+        column for column in CATEGORICAL_COLUMNS if column in train_features.columns
+    ]
 
     for column_name in categorical_in_use:
         train_values = train_features[column_name].astype("string").fillna("Unknown")
         test_values = test_features[column_name].astype("string").fillna("Unknown")
-        categories = pd.Index(train_values.unique()).union(pd.Index(test_values.unique()))
+        categories = pd.Index(train_values.unique()).union(
+            pd.Index(test_values.unique())
+        )
 
-        train_features[column_name] = pd.Categorical(train_values, categories=categories)
+        train_features[column_name] = pd.Categorical(
+            train_values, categories=categories
+        )
         test_features[column_name] = pd.Categorical(test_values, categories=categories)
 
-    encoded_train = pd.get_dummies(train_features, columns=categorical_in_use, drop_first=False, dtype=np.int8)
-    encoded_test = pd.get_dummies(test_features, columns=categorical_in_use, drop_first=False, dtype=np.int8)
+    encoded_train = pd.get_dummies(
+        train_features, columns=categorical_in_use, drop_first=False, dtype=np.int8
+    )
+    encoded_test = pd.get_dummies(
+        test_features, columns=categorical_in_use, drop_first=False, dtype=np.int8
+    )
     encoded_test = encoded_test.reindex(columns=encoded_train.columns, fill_value=0)
 
-    available_info_columns = [column for column in PREDICTION_INFO_COLUMNS if column in test_data.columns]
+    available_info_columns = [
+        column for column in PREDICTION_INFO_COLUMNS if column in test_data.columns
+    ]
     test_info = test_data[available_info_columns].copy()
     return encoded_train, encoded_test, y_train, y_test, test_info
 
@@ -412,6 +440,75 @@ def calcular_metricas(y_true: pd.Series, y_pred: np.ndarray) -> dict:
     }
 
 
+def construir_modelo_por_nombre(
+    name: str,
+    params: dict | None = None,
+    train_rows: int = 0,
+) -> object:
+    """Devuelve una instancia del modelo con los hiperparametros dados.
+
+    Recibe:
+        name: Nombre del modelo (misma clave que en construir_modelos).
+        params: Hiperparametros a aplicar; los ausentes usan el valor
+            por defecto de config.
+        train_rows: Filas de entrenamiento para limitar max_samples en RF.
+
+    Devuelve:
+        Una instancia del modelo lista para entrenar.
+    """
+    p = params or {}
+    if name == "LinearRegression":
+        return LinearRegression()
+    if name == "DecisionTree":
+        return DecisionTreeRegressor(
+            max_depth=p.get("max_depth", config.DECISION_TREE_MAX_DEPTH),
+            random_state=config.RANDOM_STATE,
+        )
+    if name == "RandomForest":
+        max_s = RANDOM_FOREST_MAX_SAMPLES
+        return RandomForestRegressor(
+            n_estimators=p.get(
+                "n_estimators", config.RANDOM_FOREST_N_ESTIMATORS
+            ),
+            max_depth=p.get("max_depth", config.RANDOM_FOREST_MAX_DEPTH),
+            min_samples_leaf=p.get("min_samples_leaf", 1),
+            random_state=config.RANDOM_STATE,
+            n_jobs=RANDOM_FOREST_N_JOBS,
+            max_samples=(
+                min(max_s, train_rows) if max_s and train_rows else None
+            ),
+        )
+    if name == "HistGradientBoostingRegressor":
+        return HistGradientBoostingRegressor(
+            learning_rate=p.get("learning_rate", 0.1),
+            max_depth=p.get("max_depth", config.RANDOM_FOREST_MAX_DEPTH),
+            max_iter=p.get("max_iter", 100),
+            min_samples_leaf=p.get("min_samples_leaf", 20),
+            random_state=config.RANDOM_STATE,
+        )
+    if name == "XGBoost":
+        return XGBRegressor(
+            n_estimators=p.get("n_estimators", 100),
+            learning_rate=p.get("learning_rate", 0.1),
+            max_depth=p.get("max_depth", 6),
+            subsample=p.get("subsample", 0.8),
+            random_state=config.RANDOM_STATE,
+            objective="reg:squarederror",
+            n_jobs=1,
+        )
+    if name == "LightGBM":
+        return LGBMRegressor(
+            n_estimators=p.get("n_estimators", 100),
+            learning_rate=p.get("learning_rate", 0.1),
+            num_leaves=p.get("num_leaves", 31),
+            min_child_samples=p.get("min_child_samples", 20),
+            random_state=config.RANDOM_STATE,
+            n_jobs=1,
+            verbose=-1,
+        )
+    raise ValueError(f"Modelo desconocido: {name}")
+
+
 def construir_modelos(train_rows: int) -> dict[str, object]:
     """Construye los modelos configurados para entrenamiento.
 
@@ -432,36 +529,32 @@ def construir_modelos(train_rows: int) -> dict[str, object]:
             max_depth=config.RANDOM_FOREST_MAX_DEPTH,
             random_state=config.RANDOM_STATE,
             n_jobs=RANDOM_FOREST_N_JOBS,
-            max_samples=min(RANDOM_FOREST_MAX_SAMPLES, train_rows) if RANDOM_FOREST_MAX_SAMPLES else None,
+            max_samples=(
+                min(RANDOM_FOREST_MAX_SAMPLES, train_rows)
+                if RANDOM_FOREST_MAX_SAMPLES
+                else None
+            ),
         ),
-    }
-
-    if not config.TRAIN_EXTRA_MODEL:
-        return models
-
-    try:
-        from xgboost import XGBRegressor
-
-        models["XGBoost"] = XGBRegressor(
-            n_estimators=300,
-            max_depth=8,
-            learning_rate=0.05,
-            subsample=0.8,
-            colsample_bytree=0.8,
+        "HistGradientBoostingRegressor": HistGradientBoostingRegressor(
+            max_depth=config.RANDOM_FOREST_MAX_DEPTH,
+            random_state=config.RANDOM_STATE,
+        ),
+        "XGBoost": XGBRegressor(
             random_state=config.RANDOM_STATE,
             objective="reg:squarederror",
-        )
-    except Exception as error:
-        print(f"Modelo extra descartado: {error}")
-
+            n_jobs=1,
+        ),
+        "LightGBM": LGBMRegressor(
+            random_state=config.RANDOM_STATE,
+            n_jobs=1,
+            verbose=-1,
+        ),
+    }
     return models
 
 
 def entrenar_y_predecir_modelo(
-    model_name: str,
     model: object,
-    x_train: pd.DataFrame,
-    x_test: pd.DataFrame,
     x_train_scaled,
     x_test_scaled,
     y_train: pd.Series,
@@ -469,10 +562,7 @@ def entrenar_y_predecir_modelo(
     """Entrena un modelo y devuelve sus predicciones sobre test.
 
     Recibe:
-        model_name: Nombre del modelo que se quiere usar.
         model: Instancia del modelo que se quiere entrenar o usar.
-        x_train: Matriz de entrenamiento sin escalar o ya codificada.
-        x_test: Matriz de test sin escalar o ya codificada.
         x_train_scaled: Matriz de entrenamiento escalada.
         x_test_scaled: Matriz de test escalada.
         y_train: Serie objetivo del entrenamiento.
@@ -480,12 +570,74 @@ def entrenar_y_predecir_modelo(
     Devuelve:
         Resultado tipado como `np.ndarray`.
     """
-    if model_name == "LinearRegression" and config.LINEAR_REGRESSION_USE_SCALING:
-        model.fit(x_train_scaled, y_train)
-        return model.predict(x_test_scaled)
 
-    model.fit(x_train, y_train)
-    return model.predict(x_test)
+    model.fit(x_train_scaled, y_train)
+    return model.predict(x_test_scaled)
+
+
+def validar_con_group_kfold(
+    train_metadata: pd.DataFrame,
+    training_columns: list[str],
+) -> pd.DataFrame:
+    """Valida modelos con GroupKFold agrupando por LapUID.
+
+    Recibe:
+        train_metadata: Metadatos de las vueltas de entrenamiento.
+        training_columns: Columnas que se deben leer desde parquet.
+
+    Devuelve:
+        Un DataFrame con las metricas de cada fold y modelo.
+    """
+    n_splits = getattr(config, "CV_N_SPLITS", 5)
+    cv_laps, cv_rows = muestrear_vueltas_por_ano(
+        train_metadata, CV_MAX_ROWS, "cv"
+    )
+    print(
+        f"CV: {len(cv_laps)} vueltas, "
+        f"~{cv_rows:,} filas, {n_splits} folds"
+    )
+
+    cv_data = cargar_tabla_division(cv_laps, training_columns)
+    if cv_data.empty:
+        print("No hay datos para CV.")
+        return pd.DataFrame()
+
+    groups = cv_data["LapUID"].values
+    x_all, _, y_all, _, _ = preparar_variables(cv_data, cv_data.head(0))
+    del cv_data
+    gc.collect()
+
+    gkf = GroupKFold(n_splits=n_splits)
+    fold_results: list[dict] = []
+
+    for fold_idx, (train_idx, val_idx) in enumerate(
+        gkf.split(x_all, y_all, groups=groups), start=1
+    ):
+        print(
+            f"  Fold {fold_idx}/{n_splits} "
+            f"({len(train_idx):,} train, {len(val_idx):,} val)"
+        )
+        x_ft = x_all.iloc[train_idx]
+        x_fv = x_all.iloc[val_idx]
+        y_ft = y_all.iloc[train_idx]
+        y_fv = y_all.iloc[val_idx]
+
+        scaler = StandardScaler(copy=False)
+        x_ft_sc = scaler.fit_transform(x_ft)
+        x_fv_sc = scaler.transform(x_fv)
+
+        for name, model in construir_modelos(len(x_ft)).items():
+            y_pred = entrenar_y_predecir_modelo(
+                model, x_ft_sc, x_fv_sc, y_ft
+            )
+            metrics = calcular_metricas(y_fv, y_pred)
+            metrics.update({"model": name, "fold": fold_idx})
+            fold_results.append(metrics)
+
+        del x_ft, x_fv, x_ft_sc, x_fv_sc
+        gc.collect()
+
+    return pd.DataFrame(fold_results)
 
 
 def ejecutar_entrenamiento() -> None:
@@ -513,10 +665,27 @@ def ejecutar_entrenamiento() -> None:
     full_train_rows = int(train_metadata["row_count"].sum())
     full_test_rows = int(test_metadata["row_count"].sum())
 
-    sampled_train_laps, sampled_train_rows = muestrear_vueltas_por_ano(train_metadata, TRAIN_MAX_ROWS, "train")
-    sampled_test_laps, sampled_test_rows = muestrear_vueltas_por_ano(test_metadata, TEST_MAX_ROWS, "test")
+    sampled_train_laps, sampled_train_rows = muestrear_vueltas_por_ano(
+        train_metadata, TRAIN_MAX_ROWS, "train"
+    )
+    sampled_test_laps, sampled_test_rows = muestrear_vueltas_por_ano(
+        test_metadata, TEST_MAX_ROWS, "test"
+    )
 
     training_columns = obtener_columnas_entrenamiento()
+
+    if RUN_CV:
+        print("Ejecutando GroupKFold CV...")
+        cv_df = validar_con_group_kfold(train_metadata, training_columns)
+        if not cv_df.empty:
+            cv_summary = (
+                cv_df.groupby("model")[["MAE", "RMSE", "R2"]]
+                .agg(["mean", "std"])
+                .round(4)
+            )
+            cv_summary.to_csv(CV_RESULTS_FILE)
+            print(cv_summary.to_string())
+            print(f"CV guardado en: {CV_RESULTS_FILE}")
 
     train_data = cargar_tabla_division(sampled_train_laps, training_columns)
     test_data = cargar_tabla_division(sampled_test_laps, training_columns)
@@ -536,28 +705,17 @@ def ejecutar_entrenamiento() -> None:
         sampled_test_laps=sampled_test_laps,
     )
 
-    x_train, x_test, y_train, y_test, test_info = preparar_variables(train_data, test_data)
+    x_train, x_test, y_train, y_test, test_info = preparar_variables(
+        train_data, test_data
+    )
     del train_data
     del test_data
     gc.collect()
 
-    use_scaling = config.LINEAR_REGRESSION_USE_SCALING and (
-        LINEAR_SCALING_MAX_ROWS is None or len(x_train) <= LINEAR_SCALING_MAX_ROWS
-    )
-
     scaler = StandardScaler(copy=False)
-    if config.LINEAR_REGRESSION_USE_SCALING and LINEAR_SCALING_MAX_ROWS is not None and not use_scaling:
-        print(
-            f"Se omite StandardScaler porque train tiene {len(x_train):,} filas. "
-            f"Sube config.LINEAR_SCALING_MAX_ROWS si quieres forzar escalado."
-        )
 
-    if use_scaling:
-        x_train_scaled = scaler.fit_transform(x_train)
-        x_test_scaled = scaler.transform(x_test)
-    else:
-        x_train_scaled = x_train
-        x_test_scaled = x_test
+    x_train_scaled = scaler.fit_transform(x_train)
+    x_test_scaled = scaler.transform(x_test)
 
     models = construir_modelos(len(x_train))
 
@@ -568,10 +726,7 @@ def ejecutar_entrenamiento() -> None:
     for model_name, model in models.items():
         print(f"Entrenando modelo: {model_name}")
         y_pred = entrenar_y_predecir_modelo(
-            model_name=model_name,
             model=model,
-            x_train=x_train,
-            x_test=x_test,
             x_train_scaled=x_train_scaled,
             x_test_scaled=x_test_scaled,
             y_train=y_train,
@@ -583,9 +738,7 @@ def ejecutar_entrenamiento() -> None:
 
         predictions[f"y_pred_{model_name}"] = y_pred
         joblib.dump(model, config.MODELS_DIR / f"{model_name}.joblib")
-
-    if config.LINEAR_REGRESSION_USE_SCALING:
-        joblib.dump(scaler, config.MODELS_DIR / "linear_scaler.joblib")
+    joblib.dump(scaler, config.MODELS_DIR / "linear_scaler.joblib")
 
     metrics_df = pd.DataFrame(metrics_rows).sort_values("RMSE")
     metrics_df.to_csv(METRICS_CSV_FILE, index=False)

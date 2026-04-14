@@ -22,7 +22,6 @@ except ModuleNotFoundError:
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-
 FINAL_DATASET_FILE = config.PROCESSED_DATA_DIR / "final_dataset.parquet"
 ANOMALY_SCORES_FILE = config.ANOMALY_DIR / "anomaly_scores.parquet"
 ANOMALY_BY_LAP_FILE = config.ANOMALY_DIR / "anomaly_by_lap.parquet"
@@ -72,16 +71,27 @@ def cargar_tablas_entrada() -> tuple[pd.DataFrame, pd.DataFrame] | None:
     anomaly_by_lap = pd.read_parquet(ANOMALY_BY_LAP_FILE)
 
     required_score_columns = {"LapUID", "SampleInLap", "anomaly_score"}
-    required_lap_columns = {"LapUID", "Driver", "GP", "Year", "mean_anomaly_score", "max_anomaly_score"}
+    required_lap_columns = {
+        "LapUID",
+        "Driver",
+        "GP",
+        "Year",
+        "mean_anomaly_score",
+        "max_anomaly_score",
+    }
 
     missing_scores = sorted(required_score_columns - set(anomaly_scores.columns))
     missing_laps = sorted(required_lap_columns - set(anomaly_by_lap.columns))
 
     if missing_scores:
-        print(f"Anomaly inspection skipped. Missing columns in anomaly scores: {missing_scores}")
+        print(
+            f"Anomaly inspection skipped. Missing columns in anomaly scores: {missing_scores}"
+        )
         return None
     if missing_laps:
-        print(f"Anomaly inspection skipped. Missing columns in lap summary: {missing_laps}")
+        print(
+            f"Anomaly inspection skipped. Missing columns in lap summary: {missing_laps}"
+        )
         return None
 
     return anomaly_scores, anomaly_by_lap
@@ -106,7 +116,9 @@ def obtener_columnas_metadata_disponibles(dataset_path: Path) -> list[str]:
     return [column for column in REFERENCE_METADATA_COLUMNS if column in schema_columns]
 
 
-def cargar_metadata_vueltas_requerida(dataset_path: Path, lap_uids: list[str] | None = None) -> pd.DataFrame:
+def cargar_metadata_vueltas_requerida(
+    dataset_path: Path, lap_uids: list[str] | None = None
+) -> pd.DataFrame:
     """Lee solo la metadata ligera necesaria para elegir vueltas de referencia."""
     available_columns = obtener_columnas_metadata_disponibles(dataset_path)
     if not available_columns:
@@ -126,7 +138,9 @@ def cargar_metadata_vueltas_requerida(dataset_path: Path, lap_uids: list[str] | 
     )
 
 
-def cargar_telemetria_requerida(dataset_path: Path, lap_uids: list[str]) -> pd.DataFrame:
+def cargar_telemetria_requerida(
+    dataset_path: Path, lap_uids: list[str]
+) -> pd.DataFrame:
     """Lee solo las vueltas y columnas necesarias para la inspeccion visual.
 
     Recibe:
@@ -149,7 +163,9 @@ def cargar_telemetria_requerida(dataset_path: Path, lap_uids: list[str]) -> pd.D
     )
 
 
-def construir_tabla_metadata_vueltas(anomaly_by_lap: pd.DataFrame, dataset_path: Path) -> pd.DataFrame:
+def construir_tabla_metadata_vueltas(
+    anomaly_by_lap: pd.DataFrame, dataset_path: Path
+) -> pd.DataFrame:
     """Completa la tabla por vuelta con metadata ligera leida del parquet final."""
     metadata = cargar_metadata_vueltas_requerida(dataset_path)
     if metadata.empty:
@@ -175,7 +191,9 @@ def construir_tabla_metadata_vueltas(anomaly_by_lap: pd.DataFrame, dataset_path:
         "TyreLife",
         "FreshTyre",
     ]
-    remaining_columns = [column for column in merged.columns if column not in ordered_columns]
+    remaining_columns = [
+        column for column in merged.columns if column not in ordered_columns
+    ]
     return merged[ordered_columns + remaining_columns]
 
 
@@ -188,7 +206,11 @@ def construir_tabla_puntuacion_vueltas(anomaly_scores: pd.DataFrame) -> pd.DataF
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    group_columns = [column for column in ["LapUID", "Year", "GP", "Driver", "LapNumber"] if column in anomaly_scores.columns]
+    group_columns = [
+        column
+        for column in ["LapUID", "Year", "GP", "Driver", "LapNumber"]
+        if column in anomaly_scores.columns
+    ]
     lap_scores = (
         anomaly_scores.groupby(group_columns, dropna=False)
         .agg(
@@ -205,7 +227,9 @@ def construir_tabla_puntuacion_vueltas(anomaly_scores: pd.DataFrame) -> pd.DataF
     ).reset_index(drop=True)
 
 
-def seleccionar_vueltas_anomalas_principales(anomaly_by_lap: pd.DataFrame) -> pd.DataFrame:
+def seleccionar_vueltas_anomalas_principales(
+    anomaly_by_lap: pd.DataFrame,
+) -> pd.DataFrame:
     """Selecciona las vueltas mas anomalas usando el ranking configurado.
 
     Recibe:
@@ -266,8 +290,14 @@ def buscar_vuelta_referencia_trazado(
     base_filter = lap_scores["LapUID"] != target_lap["LapUID"]
     same_driver_filter = base_filter & (lap_scores["Driver"] == target_lap["Driver"])
     scope_filters = [
-        ("same_driver_same_gp", same_driver_filter & (lap_scores["GP"] == target_lap["GP"])),
-        ("same_driver_same_year", same_driver_filter & (lap_scores["Year"] == target_lap["Year"])),
+        (
+            "same_driver_same_gp",
+            same_driver_filter & (lap_scores["GP"] == target_lap["GP"]),
+        ),
+        (
+            "same_driver_same_year",
+            same_driver_filter & (lap_scores["Year"] == target_lap["Year"]),
+        ),
     ]
 
     for scope_name, scope_filter in scope_filters:
@@ -293,7 +323,10 @@ def buscar_vuelta_referencia_trazado(
 def resolver_pares_inspeccion(
     top_laps: pd.DataFrame,
     lap_scores: pd.DataFrame,
-) -> tuple[list[tuple[pd.Series, pd.Series | None, dict[str, object], pd.Series | None, str]], list[str]]:
+) -> tuple[
+    list[tuple[pd.Series, pd.Series | None, dict[str, object], pd.Series | None, str]],
+    list[str],
+]:
     """Resuelve referencias antes de cargar la telemetria necesaria para inspeccion.
 
     Recibe:
@@ -303,17 +336,33 @@ def resolver_pares_inspeccion(
     Devuelve:
         Una `Series` con el resultado calculado.
     """
-    inspection_pairs: list[tuple[pd.Series, pd.Series | None, dict[str, object], pd.Series | None, str]] = []
+    inspection_pairs: list[
+        tuple[pd.Series, pd.Series | None, dict[str, object], pd.Series | None, str]
+    ] = []
     required_lap_uids: list[str] = []
 
     for _, target_lap in top_laps.iterrows():
         reference_lap, match_details = buscar_vuelta_referencia(target_lap, lap_scores)
         track_reference_lap = reference_lap
-        track_reference_scope = str(match_details["reference_match_scope"]) if reference_lap is not None else "not_found"
+        track_reference_scope = (
+            str(match_details["reference_match_scope"])
+            if reference_lap is not None
+            else "not_found"
+        )
         if reference_lap is None:
-            track_reference_lap, track_reference_scope = buscar_vuelta_referencia_trazado(target_lap, lap_scores)
+            track_reference_lap, track_reference_scope = (
+                buscar_vuelta_referencia_trazado(target_lap, lap_scores)
+            )
 
-        inspection_pairs.append((target_lap, reference_lap, match_details, track_reference_lap, track_reference_scope))
+        inspection_pairs.append(
+            (
+                target_lap,
+                reference_lap,
+                match_details,
+                track_reference_lap,
+                track_reference_scope,
+            )
+        )
         required_lap_uids.append(str(target_lap["LapUID"]))
         if reference_lap is not None:
             required_lap_uids.append(str(reference_lap["LapUID"]))
@@ -336,7 +385,9 @@ def calcular_coincidencia(target_value: object, candidate_value: object) -> int:
     return int(target_value == candidate_value)
 
 
-def calcular_diferencia_absoluta(target_value: object, candidate_value: object) -> float:
+def calcular_diferencia_absoluta(
+    target_value: object, candidate_value: object
+) -> float:
     """Calcula la diferencia absoluta o devuelve infinito si falta algun valor."""
     if not valor_disponible(target_value) or not valor_disponible(candidate_value):
         return float("inf")
@@ -358,7 +409,9 @@ def formatear_valor_score(value: object) -> str:
     return str(value)
 
 
-def enriquecer_candidatos_referencia(target_lap: pd.Series, candidates: pd.DataFrame) -> pd.DataFrame:
+def enriquecer_candidatos_referencia(
+    target_lap: pd.Series, candidates: pd.DataFrame
+) -> pd.DataFrame:
     """Calcula columnas auxiliares para ordenar candidatos de referencia."""
     if candidates.empty:
         return candidates.copy()
@@ -379,8 +432,12 @@ def enriquecer_candidatos_referencia(target_lap: pd.Series, candidates: pd.DataF
     enriched["lap_number_diff"] = enriched["LapNumber"].apply(
         lambda value: calcular_diferencia_absoluta(target_lap.get("LapNumber"), value)
     )
-    enriched["has_tyre_life_diff"] = enriched["tyre_life_diff"].apply(np.isfinite).astype(int)
-    enriched["has_lap_number_diff"] = enriched["lap_number_diff"].apply(np.isfinite).astype(int)
+    enriched["has_tyre_life_diff"] = (
+        enriched["tyre_life_diff"].apply(np.isfinite).astype(int)
+    )
+    enriched["has_lap_number_diff"] = (
+        enriched["lap_number_diff"].apply(np.isfinite).astype(int)
+    )
     enriched["mean_anomaly_score_rank"] = pd.to_numeric(
         enriched["mean_anomaly_score"],
         errors="coerce",
@@ -403,7 +460,9 @@ def ordenar_candidatos_referencia(candidates: pd.DataFrame) -> pd.DataFrame:
         "lap_uid_rank",
     ]
     ascending = [False, False, False, False, True, False, True, True, True]
-    return candidates.sort_values(sort_columns, ascending=ascending, kind="mergesort").reset_index(drop=True)
+    return candidates.sort_values(
+        sort_columns, ascending=ascending, kind="mergesort"
+    ).reset_index(drop=True)
 
 
 def construir_score_matching(reference_lap: pd.Series) -> str:
@@ -430,7 +489,9 @@ def buscar_mejor_candidato_en_ambito(
     if candidates.empty:
         return None, {}
 
-    ranked_candidates = ordenar_candidatos_referencia(enriquecer_candidatos_referencia(target_lap, candidates))
+    ranked_candidates = ordenar_candidatos_referencia(
+        enriquecer_candidatos_referencia(target_lap, candidates)
+    )
     reference_lap = ranked_candidates.iloc[0].copy()
     return reference_lap, {
         "reference_match_scope": scope_name,
@@ -438,7 +499,9 @@ def buscar_mejor_candidato_en_ambito(
     }
 
 
-def buscar_vuelta_referencia(target_lap: pd.Series, lap_scores: pd.DataFrame) -> tuple[pd.Series | None, dict[str, object]]:
+def buscar_vuelta_referencia(
+    target_lap: pd.Series, lap_scores: pd.DataFrame
+) -> tuple[pd.Series | None, dict[str, object]]:
     """Busca una vuelta de referencia contextual con mismo piloto y contexto cercano.
 
     Recibe:
@@ -480,7 +543,9 @@ def buscar_vuelta_referencia(target_lap: pd.Series, lap_scores: pd.DataFrame) ->
     }
 
 
-def unir_muestras_vuelta(final_dataset: pd.DataFrame, anomaly_scores: pd.DataFrame, lap_uid: str) -> pd.DataFrame:
+def unir_muestras_vuelta(
+    final_dataset: pd.DataFrame, anomaly_scores: pd.DataFrame, lap_uid: str
+) -> pd.DataFrame:
     """Une telemetria y scores de anomalia para una vuelta usando claves locales.
 
     Recibe:
@@ -498,11 +563,15 @@ def unir_muestras_vuelta(final_dataset: pd.DataFrame, anomaly_scores: pd.DataFra
         return pd.DataFrame()
 
     merge_keys = ["LapUID", "SampleInLap"]
-    merged = telemetry.merge(scores[merge_keys + ["anomaly_score"]], on=merge_keys, how="inner")
+    merged = telemetry.merge(
+        scores[merge_keys + ["anomaly_score"]], on=merge_keys, how="inner"
+    )
     if merged.empty:
         return merged
 
-    sort_columns = [column for column in ["Distance", "SampleInLap"] if column in merged.columns]
+    sort_columns = [
+        column for column in ["Distance", "SampleInLap"] if column in merged.columns
+    ]
     merged = merged.sort_values(sort_columns, kind="mergesort").reset_index(drop=True)
     return merged
 
@@ -540,7 +609,10 @@ def interpolar_serie_referencia(
     Devuelve:
         Resultado tipado como `np.ndarray`.
     """
-    if column_name not in anomaly_frame.columns or column_name not in reference_frame.columns:
+    if (
+        column_name not in anomaly_frame.columns
+        or column_name not in reference_frame.columns
+    ):
         return np.full(len(anomaly_frame), np.nan)
 
     reference_valid = reference_frame.dropna(subset=[column_name]).copy()
@@ -554,7 +626,9 @@ def interpolar_serie_referencia(
     )
 
 
-def construir_tabla_alineada(anomaly_samples: pd.DataFrame, reference_samples: pd.DataFrame) -> pd.DataFrame:
+def construir_tabla_alineada(
+    anomaly_samples: pd.DataFrame, reference_samples: pd.DataFrame
+) -> pd.DataFrame:
     """Alinea la vuelta de referencia con la vuelta anomala por interpolacion en distancia.
 
     Recibe:
@@ -586,7 +660,9 @@ def construir_tabla_alineada(anomaly_samples: pd.DataFrame, reference_samples: p
         )
 
     aligned["speed_delta"] = aligned["anomaly_Speed"] - aligned["reference_Speed"]
-    aligned["throttle_delta"] = aligned["anomaly_Throttle"] - aligned["reference_Throttle"]
+    aligned["throttle_delta"] = (
+        aligned["anomaly_Throttle"] - aligned["reference_Throttle"]
+    )
     aligned["brake_delta"] = aligned["anomaly_Brake"] - aligned["reference_Brake"]
     return aligned
 
@@ -669,7 +745,9 @@ def guardar_figura_principal(
     plt.close(figure)
 
 
-def guardar_figura_delta(aligned_frame: pd.DataFrame, target_lap: pd.Series, output_path: Path) -> None:
+def guardar_figura_delta(
+    aligned_frame: pd.DataFrame, target_lap: pd.Series, output_path: Path
+) -> None:
     """Guarda la figura de deltas frente a la vuelta de referencia elegida.
 
     Recibe:
@@ -750,7 +828,9 @@ def alinear_trazado_referencia(
     if not valid_mask.any():
         return plot_frame
 
-    transformed_reference = (all_reference[valid_mask] - reference_center) / reference_norm
+    transformed_reference = (
+        all_reference[valid_mask] - reference_center
+    ) / reference_norm
     transformed_reference = transformed_reference @ rotation_matrix
     transformed_reference = transformed_reference * anomaly_norm + anomaly_center
 
@@ -759,15 +839,21 @@ def alinear_trazado_referencia(
     return plot_frame
 
 
-def muestrear_trazado(track_frame: pd.DataFrame, x_column: str, y_column: str, sample_size: int) -> np.ndarray:
+def muestrear_trazado(
+    track_frame: pd.DataFrame, x_column: str, y_column: str, sample_size: int
+) -> np.ndarray:
     """Remuestrea una traza 2D sobre progreso normalizado para comparar formas."""
     if sample_size < 2 or track_frame.empty:
         return np.empty((0, 2), dtype=float)
 
     progress = np.linspace(0.0, 1.0, len(track_frame))
     target_progress = np.linspace(0.0, 1.0, sample_size)
-    sampled_x = np.interp(target_progress, progress, track_frame[x_column].to_numpy(dtype=float))
-    sampled_y = np.interp(target_progress, progress, track_frame[y_column].to_numpy(dtype=float))
+    sampled_x = np.interp(
+        target_progress, progress, track_frame[x_column].to_numpy(dtype=float)
+    )
+    sampled_y = np.interp(
+        target_progress, progress, track_frame[y_column].to_numpy(dtype=float)
+    )
     return np.column_stack([sampled_x, sampled_y])
 
 
@@ -777,7 +863,11 @@ def transformar_traza_referencia(
     full_reference_points: np.ndarray,
 ) -> np.ndarray | None:
     """Aplica una transformacion de similitud 2D a la traza de referencia."""
-    if len(anomaly_points) < 2 or len(reference_points) < 2 or len(full_reference_points) < 2:
+    if (
+        len(anomaly_points) < 2
+        or len(reference_points) < 2
+        or len(full_reference_points) < 2
+    ):
         return None
 
     anomaly_center = anomaly_points.mean(axis=0)
@@ -801,9 +891,15 @@ def transformar_traza_referencia(
     return transformed_reference
 
 
-def calcular_error_trazado(anomaly_points: np.ndarray, reference_points: np.ndarray) -> float:
+def calcular_error_trazado(
+    anomaly_points: np.ndarray, reference_points: np.ndarray
+) -> float:
     """Calcula un error medio simple entre dos trazas remuestreadas."""
-    if len(anomaly_points) == 0 or len(reference_points) == 0 or len(anomaly_points) != len(reference_points):
+    if (
+        len(anomaly_points) == 0
+        or len(reference_points) == 0
+        or len(anomaly_points) != len(reference_points)
+    ):
         return float("inf")
 
     return float(np.linalg.norm(anomaly_points - reference_points, axis=1).mean())
@@ -816,7 +912,9 @@ def construir_trazas_trazado(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Prepara las trazas crudas para el plot X/Y y transforma la referencia si ayuda."""
     anomaly_track = preparar_tabla_distancia(anomaly_samples)
-    anomaly_track = anomaly_track.dropna(subset=["X", "Y", "anomaly_score"]).reset_index(drop=True)
+    anomaly_track = anomaly_track.dropna(
+        subset=["X", "Y", "anomaly_score"]
+    ).reset_index(drop=True)
 
     reference_track = preparar_tabla_distancia(reference_samples)
     reference_track = reference_track.dropna(subset=["X", "Y"]).reset_index(drop=True)
@@ -850,7 +948,9 @@ def construir_trazas_trazado(
         raw_reference_points,
     )
     raw_error = calcular_error_trazado(anomaly_points, raw_reference_points)
-    transformed_error = calcular_error_trazado(anomaly_points, transformed_reference_points)
+    transformed_error = calcular_error_trazado(
+        anomaly_points, transformed_reference_points
+    )
 
     if transformed_error < raw_error:
         reference_track["reference_plot_X"] = transformed_full_reference[:, 0]
@@ -878,9 +978,14 @@ def guardar_figura_trazado(
     """
     required_anomaly_columns = ["X", "Y", "anomaly_score"]
     required_reference_columns = ["reference_plot_X", "reference_plot_Y"]
-    if any(column not in anomaly_track_frame.columns for column in required_anomaly_columns):
+    if any(
+        column not in anomaly_track_frame.columns for column in required_anomaly_columns
+    ):
         return False
-    if any(column not in reference_track_frame.columns for column in required_reference_columns):
+    if any(
+        column not in reference_track_frame.columns
+        for column in required_reference_columns
+    ):
         return False
     if anomaly_track_frame.empty or reference_track_frame.empty:
         return False
@@ -942,11 +1047,15 @@ def inspeccionar_una_vuelta(
         "reference_match_scope": reference_mode,
         "reference_match_score": "",
     }
-    effective_track_reference_lap = track_reference_lap if track_reference_lap is not None else reference_lap
+    effective_track_reference_lap = (
+        track_reference_lap if track_reference_lap is not None else reference_lap
+    )
     effective_track_reference_scope = (
         track_reference_scope
         if track_reference_scope != "not_found"
-        else (reference_mode if effective_track_reference_lap is not None else "not_found")
+        else (
+            reference_mode if effective_track_reference_lap is not None else "not_found"
+        )
     )
     summary_row = {
         "LapUID": target_lap["LapUID"],
@@ -955,29 +1064,53 @@ def inspeccionar_una_vuelta(
         "Year": target_lap["Year"],
         "mean_anomaly_score": float(target_lap["mean_anomaly_score"]),
         "max_anomaly_score": float(target_lap["max_anomaly_score"]),
-        "reference_lap_uid": reference_lap["LapUID"] if reference_lap is not None else "",
+        "reference_lap_uid": (
+            reference_lap["LapUID"] if reference_lap is not None else ""
+        ),
         "reference_found": reference_lap is not None,
         "reference_mode": reference_mode,
-        "reference_year": reference_lap.get("Year", "") if reference_lap is not None else "",
-        "reference_gp": reference_lap.get("GP", "") if reference_lap is not None else "",
-        "reference_lap_number": reference_lap.get("LapNumber", "") if reference_lap is not None else "",
-        "reference_compound": reference_lap.get("Compound", "") if reference_lap is not None else "",
-        "reference_tyre_life": reference_lap.get("TyreLife", "") if reference_lap is not None else "",
-        "reference_fresh_tyre": reference_lap.get("FreshTyre", "") if reference_lap is not None else "",
-        "reference_stint": reference_lap.get("Stint", "") if reference_lap is not None else "",
+        "reference_year": (
+            reference_lap.get("Year", "") if reference_lap is not None else ""
+        ),
+        "reference_gp": (
+            reference_lap.get("GP", "") if reference_lap is not None else ""
+        ),
+        "reference_lap_number": (
+            reference_lap.get("LapNumber", "") if reference_lap is not None else ""
+        ),
+        "reference_compound": (
+            reference_lap.get("Compound", "") if reference_lap is not None else ""
+        ),
+        "reference_tyre_life": (
+            reference_lap.get("TyreLife", "") if reference_lap is not None else ""
+        ),
+        "reference_fresh_tyre": (
+            reference_lap.get("FreshTyre", "") if reference_lap is not None else ""
+        ),
+        "reference_stint": (
+            reference_lap.get("Stint", "") if reference_lap is not None else ""
+        ),
         "reference_match_scope": effective_match_details["reference_match_scope"],
         "reference_match_score": effective_match_details["reference_match_score"],
-        "track_reference_lap_uid": effective_track_reference_lap["LapUID"] if effective_track_reference_lap is not None else "",
+        "track_reference_lap_uid": (
+            effective_track_reference_lap["LapUID"]
+            if effective_track_reference_lap is not None
+            else ""
+        ),
         "track_reference_scope": effective_track_reference_scope,
         "comparison_plot_file": "",
         "delta_plot_file": "",
         "track_plot_file": "",
     }
 
-    anomaly_samples = unir_muestras_vuelta(final_dataset, anomaly_scores, str(target_lap["LapUID"]))
+    anomaly_samples = unir_muestras_vuelta(
+        final_dataset, anomaly_scores, str(target_lap["LapUID"])
+    )
 
     if anomaly_samples.empty:
-        print(f"Skipped {target_lap['LapUID']}: no telemetry + anomaly score samples found.")
+        print(
+            f"Skipped {target_lap['LapUID']}: no telemetry + anomaly score samples found."
+        )
         summary_row["reference_found"] = False
         return summary_row
 
@@ -987,25 +1120,39 @@ def inspeccionar_una_vuelta(
     track_path = config.ANOMALY_PLOTS_OUTPUT_DIR / f"{base_name}_track.png"
 
     if reference_lap is not None:
-        reference_samples = unir_muestras_vuelta(final_dataset, anomaly_scores, str(reference_lap["LapUID"]))
+        reference_samples = unir_muestras_vuelta(
+            final_dataset, anomaly_scores, str(reference_lap["LapUID"])
+        )
         if reference_samples.empty:
-            print(f"Skipped {target_lap['LapUID']}: reference lap {reference_lap['LapUID']} has no merged samples.")
+            print(
+                f"Skipped {target_lap['LapUID']}: reference lap {reference_lap['LapUID']} has no merged samples."
+            )
             summary_row["reference_found"] = False
             reference_lap = None
         else:
             aligned_frame = construir_tabla_alineada(anomaly_samples, reference_samples)
             if aligned_frame.empty:
-                print(f"Skipped {target_lap['LapUID']}: could not align laps by Distance.")
+                print(
+                    f"Skipped {target_lap['LapUID']}: could not align laps by Distance."
+                )
                 summary_row["reference_found"] = False
                 reference_lap = None
             else:
-                guardar_figura_principal(aligned_frame, target_lap, reference_lap, reference_mode, comparison_path)
+                guardar_figura_principal(
+                    aligned_frame,
+                    target_lap,
+                    reference_lap,
+                    reference_mode,
+                    comparison_path,
+                )
                 guardar_figura_delta(aligned_frame, target_lap, delta_path)
                 summary_row["comparison_plot_file"] = str(comparison_path)
                 summary_row["delta_plot_file"] = str(delta_path)
 
     if effective_track_reference_lap is not None:
-        track_reference_samples = unir_muestras_vuelta(final_dataset, anomaly_scores, str(effective_track_reference_lap["LapUID"]))
+        track_reference_samples = unir_muestras_vuelta(
+            final_dataset, anomaly_scores, str(effective_track_reference_lap["LapUID"])
+        )
         if not track_reference_samples.empty:
             anomaly_track_frame, reference_track_frame = construir_trazas_trazado(
                 anomaly_samples,
@@ -1019,7 +1166,9 @@ def inspeccionar_una_vuelta(
                     target_lap,
                     track_path,
                 )
-                summary_row["track_plot_file"] = str(track_path) if has_track_plot else ""
+                summary_row["track_plot_file"] = (
+                    str(track_path) if has_track_plot else ""
+                )
 
     return summary_row
 
@@ -1044,49 +1193,66 @@ def ejecutar_inspeccion_anomalias() -> None:
 
     top_laps = seleccionar_vueltas_anomalas_principales(anomaly_by_lap)
     if top_laps.empty:
-        print("Anomaly inspection skipped. No anomalous laps found in anomaly_by_lap.parquet.")
+        print(
+            "Anomaly inspection skipped. No anomalous laps found in anomaly_by_lap.parquet."
+        )
         return
 
     if not FINAL_DATASET_FILE.exists():
-        print(f"Anomaly inspection skipped. Final dataset not found: {FINAL_DATASET_FILE}")
+        print(
+            f"Anomaly inspection skipped. Final dataset not found: {FINAL_DATASET_FILE}"
+        )
         return
 
     lap_scores = construir_tabla_puntuacion_vueltas(anomaly_scores)
     lap_metadata = construir_tabla_metadata_vueltas(anomaly_by_lap, FINAL_DATASET_FILE)
-    lap_scores = (
-        lap_scores.drop(columns=["Year", "GP", "Driver", "LapNumber"], errors="ignore")
-        .merge(
-            lap_metadata[
-                [
-                    "LapUID",
-                    "Year",
-                    "GP",
-                    "Driver",
-                    "LapNumber",
-                    "Stint",
-                    "Compound",
-                    "TyreLife",
-                    "FreshTyre",
-                ]
-            ],
-            on="LapUID",
-            how="left",
-        )
+    lap_scores = lap_scores.drop(
+        columns=["Year", "GP", "Driver", "LapNumber"], errors="ignore"
+    ).merge(
+        lap_metadata[
+            [
+                "LapUID",
+                "Year",
+                "GP",
+                "Driver",
+                "LapNumber",
+                "Stint",
+                "Compound",
+                "TyreLife",
+                "FreshTyre",
+            ]
+        ],
+        on="LapUID",
+        how="left",
     )
     top_laps = seleccionar_vueltas_anomalas_principales(lap_metadata)
-    inspection_pairs, required_lap_uids = resolver_pares_inspeccion(top_laps, lap_scores)
+    inspection_pairs, required_lap_uids = resolver_pares_inspeccion(
+        top_laps, lap_scores
+    )
 
     final_dataset = cargar_telemetria_requerida(FINAL_DATASET_FILE, required_lap_uids)
-    missing_telemetry_columns = sorted(REQUIRED_TELEMETRY_COLUMNS - set(final_dataset.columns))
+    missing_telemetry_columns = sorted(
+        REQUIRED_TELEMETRY_COLUMNS - set(final_dataset.columns)
+    )
     if missing_telemetry_columns:
-        print(f"Anomaly inspection skipped. Missing columns in final dataset: {missing_telemetry_columns}")
+        print(
+            f"Anomaly inspection skipped. Missing columns in final dataset: {missing_telemetry_columns}"
+        )
         return
 
     if required_lap_uids:
-        anomaly_scores = anomaly_scores.loc[anomaly_scores["LapUID"].isin(required_lap_uids)].copy()
+        anomaly_scores = anomaly_scores.loc[
+            anomaly_scores["LapUID"].isin(required_lap_uids)
+        ].copy()
 
     summary_rows: list[dict[str, object]] = []
-    for target_lap, reference_lap, match_details, track_reference_lap, track_reference_scope in inspection_pairs:
+    for (
+        target_lap,
+        reference_lap,
+        match_details,
+        track_reference_lap,
+        track_reference_scope,
+    ) in inspection_pairs:
         if reference_lap is None:
             print(
                 f"Skipped {target_lap['LapUID']}: no reference lap found for "
@@ -1108,9 +1274,15 @@ def ejecutar_inspeccion_anomalias() -> None:
     summary_frame = pd.DataFrame(summary_rows)
     summary_frame.to_csv(INSPECTION_SUMMARY_FILE, index=False)
 
-    generated_plots = int(summary_frame["reference_found"].fillna(False).sum()) if not summary_frame.empty else 0
+    generated_plots = (
+        int(summary_frame["reference_found"].fillna(False).sum())
+        if not summary_frame.empty
+        else 0
+    )
     print(f"Saved anomaly inspection summary: {INSPECTION_SUMMARY_FILE}")
-    print(f"Generated visual inspections for {generated_plots} laps in: {config.ANOMALY_PLOTS_OUTPUT_DIR}")
+    print(
+        f"Generated visual inspections for {generated_plots} laps in: {config.ANOMALY_PLOTS_OUTPUT_DIR}"
+    )
 
 
 if __name__ == "__main__":

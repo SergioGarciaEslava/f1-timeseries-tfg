@@ -10,7 +10,6 @@ import tsfel
 
 from src import config
 
-
 WEATHER_COLUMNS = [
     "Time",
     "AirTemp",
@@ -49,7 +48,9 @@ def es_vuelta_limpia(lap_row: pd.Series, clean_track_status: str) -> bool:
         Un valor booleano con el resultado.
     """
     is_accurate = bool(lap_row.get("IsAccurate", True))
-    has_no_pit = pd.isna(lap_row.get("PitInTime")) and pd.isna(lap_row.get("PitOutTime"))
+    has_no_pit = pd.isna(lap_row.get("PitInTime")) and pd.isna(
+        lap_row.get("PitOutTime")
+    )
     is_not_deleted = not bool(lap_row.get("Deleted", False))
     track_status = str(lap_row.get("TrackStatus", clean_track_status))
     has_green_flag = track_status == str(clean_track_status)
@@ -57,7 +58,9 @@ def es_vuelta_limpia(lap_row: pd.Series, clean_track_status: str) -> bool:
     return is_accurate and has_no_pit and is_not_deleted and has_green_flag
 
 
-def unir_meteorologia_en_vuelta(lap_data: pd.DataFrame, weather_data: pd.DataFrame) -> pd.DataFrame:
+def unir_meteorologia_en_vuelta(
+    lap_data: pd.DataFrame, weather_data: pd.DataFrame
+) -> pd.DataFrame:
     """Anade a cada fila la muestra meteorologica anterior mas cercana.
 
     Recibe:
@@ -70,16 +73,24 @@ def unir_meteorologia_en_vuelta(lap_data: pd.DataFrame, weather_data: pd.DataFra
     if weather_data.empty:
         return lap_data
 
-    available_weather_columns = [column for column in WEATHER_COLUMNS if column in weather_data.columns]
+    available_weather_columns = [
+        column for column in WEATHER_COLUMNS if column in weather_data.columns
+    ]
     if "Time" not in available_weather_columns:
         return lap_data
 
     lap_data_sorted = lap_data.sort_values("Time").copy()
-    weather_data_sorted = weather_data[available_weather_columns].sort_values("Time").copy()
-    return pd.merge_asof(lap_data_sorted, weather_data_sorted, on="Time", direction="backward")
+    weather_data_sorted = (
+        weather_data[available_weather_columns].sort_values("Time").copy()
+    )
+    return pd.merge_asof(
+        lap_data_sorted, weather_data_sorted, on="Time", direction="backward"
+    )
 
 
-def anadir_columna_objetivo(lap_data: pd.DataFrame, sample_rate_hz: int, target_seconds: int) -> pd.DataFrame:
+def anadir_columna_objetivo(
+    lap_data: pd.DataFrame, sample_rate_hz: int, target_seconds: int
+) -> pd.DataFrame:
     """Anade y_delta_d_1s como distancia recorrida en los siguientes segundos.
 
     Recibe:
@@ -98,7 +109,9 @@ def anadir_columna_objetivo(lap_data: pd.DataFrame, sample_rate_hz: int, target_
     return data_with_target
 
 
-def anadir_variables_fisicas(lap_data: pd.DataFrame, sample_rate_hz: int) -> pd.DataFrame:
+def anadir_variables_fisicas(
+    lap_data: pd.DataFrame, sample_rate_hz: int
+) -> pd.DataFrame:
     """Anade variables fisicas simples a partir de velocidad y trayectoria.
 
     Recibe:
@@ -179,10 +192,14 @@ def obtener_columnas_entrada_tsfel(lap_data: pd.DataFrame) -> list[str]:
     Devuelve:
         Una lista de cadenas con el resultado.
     """
-    return [column for column in config.TSFEL_INPUT_COLUMNS if column in lap_data.columns]
+    return [
+        column for column in config.TSFEL_INPUT_COLUMNS if column in lap_data.columns
+    ]
 
 
-def preparar_tabla_entrada_tsfel(lap_data: pd.DataFrame, input_columns: list[str]) -> pd.DataFrame:
+def preparar_tabla_entrada_tsfel(
+    lap_data: pd.DataFrame, input_columns: list[str]
+) -> pd.DataFrame:
     """Limpia la entrada que se envia a TSFEL.
 
     Recibe:
@@ -214,7 +231,9 @@ def filtrar_columnas_tsfel_seleccionadas(
     if selected_features is None:
         return tsfel_data
 
-    selected_columns = [column for column in selected_features if column in tsfel_data.columns]
+    selected_columns = [
+        column for column in selected_features if column in tsfel_data.columns
+    ]
     return tsfel_data[selected_columns]
 
 
@@ -246,7 +265,9 @@ def _filtrar_configuracion_tsfel_a_variables_seleccionadas(
 
         feature_suffix = column_name.split("_", 1)[1]
         for feature_name in statistical_config:
-            if feature_suffix == feature_name or feature_suffix.startswith(f"{feature_name}_"):
+            if feature_suffix == feature_name or feature_suffix.startswith(
+                f"{feature_name}_"
+            ):
                 required_feature_names.add(feature_name)
                 break
 
@@ -289,7 +310,9 @@ def extraer_variables_tsfel_por_vuelta(
 
     tsfel_input = preparar_tabla_entrada_tsfel(lap_data, input_columns)
     tsfel_config = feature_config or tsfel.get_features_by_domain("statistical")
-    filtered_tsfel_config = _filtrar_configuracion_tsfel_a_variables_seleccionadas(tsfel_config, selected_features)
+    filtered_tsfel_config = _filtrar_configuracion_tsfel_a_variables_seleccionadas(
+        tsfel_config, selected_features
+    )
     overlap = 1 - (step_size / window_size)
 
     with warnings.catch_warnings():

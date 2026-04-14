@@ -28,10 +28,10 @@ RUN_EXTRACT_PHASE = False
 RUN_BUILD_BASE_PHASE = False
 RUN_TSFEL_SELECTION_PHASE = False
 RUN_BUILD_FINAL_PHASE = False
-RUN_TRAIN_PHASE = False
+RUN_TRAIN_PHASE = True
 RUN_EVALUATION_PHASE = False
 RUN_ANOMALY_PHASE = False
-RUN_INSPECT_ANOMALY_PHASE = True
+RUN_INSPECT_ANOMALY_PHASE = False
 
 # -----------------------------------------------------------------------------
 # Configuracion de extraccion con FastF1
@@ -352,18 +352,36 @@ TRAIN_YEARS = [2021, 2022, 2023]
 TRAIN_TSFEL_MAX_FEATURES = 30
 
 # Limites opcionales de RAM para entrenamiento local con datasets grandes.
-TRAIN_MAX_ROWS = 300_000
-TEST_MAX_ROWS = 100_000
-RANDOM_FOREST_MAX_SAMPLES = 100_000
-RANDOM_FOREST_N_JOBS = 1
+TRAIN_MAX_ROWS = 30_000
+TEST_MAX_ROWS = 10_000
+RANDOM_FOREST_N_ESTIMATORS = 50
+RANDOM_FOREST_MAX_DEPTH = 10
+RANDOM_FOREST_MAX_SAMPLES = 30_000
 
-LINEAR_REGRESSION_USE_SCALING = True
+# Validacion cruzada GroupKFold.
+# CV_MAX_ROWS puede ser menor que TRAIN_MAX_ROWS para acelerar el CV.
+RUN_CV = True
+CV_N_SPLITS = 5
+CV_MAX_ROWS = 10_000
+
+
 DECISION_TREE_MAX_DEPTH = 12
 RANDOM_FOREST_N_ESTIMATORS = 250
 RANDOM_FOREST_MAX_DEPTH = 18
 
-# Modelo extra opcional.
-TRAIN_EXTRA_MODEL = False
+
+# -----------------------------------------------------------------------------
+# Optimizacion de hiperparametros con Optuna
+# -----------------------------------------------------------------------------
+RUN_OPTUNA = True
+OPTUNA_N_TRIALS = 5
+OPTUNA_TIMEOUT_PER_MODEL = 600  # segundos por modelo
+OPTUNA_MODELS = [
+    "RandomForest",
+    "HistGradientBoostingRegressor",
+    "XGBoost",
+    "LightGBM",
+]
 
 # -----------------------------------------------------------------------------
 # Configuracion de deteccion de anomalias
@@ -373,6 +391,8 @@ ANOMALY_SCORE_TYPE = "absolute_residual"
 
 ANOMALY_THRESHOLD_METHOD = "quantile"
 ANOMALY_THRESHOLD_QUANTILE = 0.99
+ANOMALY_SCORE_BATCH_ROWS = 50_000
+ANOMALY_SCORE_WRITE_ROWS = 100_000
 
 ANOMALY_USE_ADWIN = True
 ADWIN_DELTA = 0.002

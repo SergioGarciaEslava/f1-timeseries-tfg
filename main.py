@@ -30,6 +30,11 @@ def run_pipeline() -> None:
 
         ejecutar_entrenamiento()
 
+    if getattr(config, "RUN_OPTUNA", False):
+        from src.optimize_hyperparams import ejecutar_optimizacion
+
+        ejecutar_optimizacion()
+
     if config.RUN_EVALUATION_PHASE:
         from src.evaluate_models import ejecutar_evaluacion
 

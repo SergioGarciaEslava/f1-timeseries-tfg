@@ -6,8 +6,17 @@ import fastf1
 import pandas as pd
 
 from src import config
-from src.data_pipeline import TELEMETRY_COLUMNS, es_vuelta_limpia, unir_meteorologia_en_vuelta
-from src.utils import construir_identificador_vuelta, asegurar_directorios, imprimir_fase, crear_nombre_seguro
+from src.data_pipeline import (
+    TELEMETRY_COLUMNS,
+    es_vuelta_limpia,
+    unir_meteorologia_en_vuelta,
+)
+from src.utils import (
+    construir_identificador_vuelta,
+    asegurar_directorios,
+    imprimir_fase,
+    crear_nombre_seguro,
+)
 
 
 def _construir_regla_remuestreo(sample_rate_hz: int) -> str:
@@ -23,7 +32,9 @@ def _construir_regla_remuestreo(sample_rate_hz: int) -> str:
     return f"{milliseconds}ms"
 
 
-def _normalizar_canal_entero(telemetry: pd.DataFrame, column_name: str, dtype: str) -> None:
+def _normalizar_canal_entero(
+    telemetry: pd.DataFrame, column_name: str, dtype: str
+) -> None:
     """Normaliza un canal discreto y lo convierte al tipo entero indicado.
 
     Recibe:
@@ -90,7 +101,11 @@ def extraer_telemetria_vuelta(lap) -> pd.DataFrame:
     resampled_car_data = car_data.resample_channels(rule=resample_rule)
     resampled_position_data = position_data.resample_channels(rule=resample_rule)
 
-    position_columns = [column for column in ["Date", "X", "Y"] if column in resampled_position_data.columns]
+    position_columns = [
+        column
+        for column in ["Date", "X", "Y"]
+        if column in resampled_position_data.columns
+    ]
     telemetry = resampled_car_data.merge(
         resampled_position_data[position_columns],
         on="Date",
@@ -99,22 +114,30 @@ def extraer_telemetria_vuelta(lap) -> pd.DataFrame:
     telemetry = telemetry.sort_values("Date", kind="mergesort").reset_index(drop=True)
 
     if "X" in telemetry.columns:
-        telemetry["X"] = pd.to_numeric(telemetry["X"], errors="coerce").interpolate(limit_direction="both")
+        telemetry["X"] = pd.to_numeric(telemetry["X"], errors="coerce").interpolate(
+            limit_direction="both"
+        )
     if "Y" in telemetry.columns:
-        telemetry["Y"] = pd.to_numeric(telemetry["Y"], errors="coerce").interpolate(limit_direction="both")
+        telemetry["Y"] = pd.to_numeric(telemetry["Y"], errors="coerce").interpolate(
+            limit_direction="both"
+        )
 
     _normalizar_canal_entero(telemetry, "Brake", "int8")
     _normalizar_canal_entero(telemetry, "DRS", "int16")
     _normalizar_canal_entero(telemetry, "nGear", "int8")
 
-    available_columns = [column for column in TELEMETRY_COLUMNS if column in telemetry.columns]
+    available_columns = [
+        column for column in TELEMETRY_COLUMNS if column in telemetry.columns
+    ]
     if "Distance" not in available_columns:
         return pd.DataFrame()
 
     return telemetry[available_columns].copy()
 
 
-def construir_metadatos_vuelta(lap, year: int, grand_prix: str, driver: str) -> dict[str, object]:
+def construir_metadatos_vuelta(
+    lap, year: int, grand_prix: str, driver: str
+) -> dict[str, object]:
     """Construye los metadatos que se anaden a cada muestra de una vuelta.
 
     Recibe:
@@ -141,7 +164,9 @@ def construir_metadatos_vuelta(lap, year: int, grand_prix: str, driver: str) -> 
     }
 
 
-def anadir_metadatos_vuelta(lap_data: pd.DataFrame, metadata: dict[str, object]) -> pd.DataFrame:
+def anadir_metadatos_vuelta(
+    lap_data: pd.DataFrame, metadata: dict[str, object]
+) -> pd.DataFrame:
     """Anade los metadatos de vuelta a cada fila de telemetria.
 
     Recibe:
@@ -159,7 +184,9 @@ def anadir_metadatos_vuelta(lap_data: pd.DataFrame, metadata: dict[str, object])
     return lap_with_metadata
 
 
-def extraer_telemetria_piloto(session, year: int, grand_prix: str, driver: str) -> pd.DataFrame:
+def extraer_telemetria_piloto(
+    session, year: int, grand_prix: str, driver: str
+) -> pd.DataFrame:
     """Extrae la telemetria de vueltas limpias para un piloto en una sesion.
 
     Recibe:
@@ -243,14 +270,18 @@ def ejecutar_extraccion() -> None:
                 session = fastf1.get_session(year, grand_prix, config.SESSION_TYPE)
                 session.load()
             except Exception as error:
-                print(f"Sesion descartada: {year} {grand_prix} ({config.SESSION_TYPE}) -> {error}")
+                print(
+                    f"Sesion descartada: {year} {grand_prix} ({config.SESSION_TYPE}) -> {error}"
+                )
                 continue
 
             grand_prix_tag = crear_nombre_seguro(grand_prix)
 
             for driver in driver_list:
                 print(f"Extrayendo piloto {driver}...")
-                driver_data = extraer_telemetria_piloto(session, year, grand_prix, driver)
+                driver_data = extraer_telemetria_piloto(
+                    session, year, grand_prix, driver
+                )
                 if driver_data.empty:
                     continue
 
@@ -268,7 +299,9 @@ def ejecutar_extraccion() -> None:
                 print(f"  Guardado: {output_file}")
                 print(f"  Filas: {driver_rows:,} | Vueltas: {driver_laps}")
 
-    print(f"\nExtraccion terminada. Filas totales: {total_rows:,}, vueltas totales: {total_laps}")
+    print(
+        f"\nExtraccion terminada. Filas totales: {total_rows:,}, vueltas totales: {total_laps}"
+    )
 
 
 if __name__ == "__main__":

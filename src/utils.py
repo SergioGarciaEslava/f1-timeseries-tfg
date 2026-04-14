@@ -29,7 +29,9 @@ def crear_nombre_seguro(text: str) -> str:
     return str(text).strip().replace(" ", "_").replace("/", "-")
 
 
-def construir_identificador_vuelta(year: int, grand_prix: str, driver: str, lap_number: int) -> str:
+def construir_identificador_vuelta(
+    year: int, grand_prix: str, driver: str, lap_number: int
+) -> str:
     """Crea un identificador unico de vuelta entre temporadas, eventos y pilotos.
 
     Recibe:

@@ -13,7 +13,6 @@ from src import config
 from src.data_pipeline import extraer_variables_tsfel_por_vuelta
 from src.utils import imprimir_fase
 
-
 BASE_DATASET_FILE = config.INTERIM_DATA_DIR / "base_dataset.parquet"
 RANKING_FILE = config.FEATURE_SELECTION_DIR / "tsfel_feature_ranking.csv"
 SELECTED_FEATURES_FILE = config.FEATURE_SELECTION_DIR / "selected_tsfel_features.json"
@@ -55,7 +54,9 @@ def construir_matriz_tsfel(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.
     target_chunks: list[pd.Series] = []
 
     total_laps = sample_data["LapUID"].nunique()
-    for idx, (lap_uid, lap_data) in enumerate(sample_data.groupby("LapUID", sort=False), start=1):
+    for idx, (lap_uid, lap_data) in enumerate(
+        sample_data.groupby("LapUID", sort=False), start=1
+    ):
         lap_data = lap_data.sort_values("SampleInLap")
 
         try:
@@ -125,7 +126,9 @@ def limpiar_matriz_variables(features: pd.DataFrame) -> tuple[pd.DataFrame, dict
     return features, summary
 
 
-def filtrar_por_correlacion(features: pd.DataFrame, threshold: float) -> tuple[pd.DataFrame, list[str]]:
+def filtrar_por_correlacion(
+    features: pd.DataFrame, threshold: float
+) -> tuple[pd.DataFrame, list[str]]:
     """Elimina una variable de cada par con correlacion alta.
 
     Recibe:
@@ -147,7 +150,9 @@ def filtrar_por_correlacion(features: pd.DataFrame, threshold: float) -> tuple[p
     return filtered, columns_to_drop
 
 
-def clasificar_y_seleccionar_variables(features: pd.DataFrame, target: pd.Series) -> tuple[pd.DataFrame, list[str]]:
+def clasificar_y_seleccionar_variables(
+    features: pd.DataFrame, target: pd.Series
+) -> tuple[pd.DataFrame, list[str]]:
     """Ordena variables con MI y correlacion con el target y selecciona el mejor subconjunto.
 
     Recibe:
@@ -158,19 +163,30 @@ def clasificar_y_seleccionar_variables(features: pd.DataFrame, target: pd.Series
         Un `DataFrame` con el resultado de la operacion.
     """
     if features.empty:
-        return pd.DataFrame(columns=["feature", "mutual_information", "abs_correlation_with_target"]), []
+        return (
+            pd.DataFrame(
+                columns=["feature", "mutual_information", "abs_correlation_with_target"]
+            ),
+            [],
+        )
 
-    mi_scores = mutual_info_regression(features, target, random_state=config.RANDOM_STATE)
+    mi_scores = mutual_info_regression(
+        features, target, random_state=config.RANDOM_STATE
+    )
 
     ranking = pd.DataFrame(
         {
             "feature": features.columns,
             "mutual_information": mi_scores,
-            "abs_correlation_with_target": features.apply(lambda col: col.corr(target)).abs().values,
+            "abs_correlation_with_target": features.apply(lambda col: col.corr(target))
+            .abs()
+            .values,
         }
     ).sort_values("mutual_information", ascending=False)
 
-    selected = ranking[ranking["mutual_information"] >= config.TSFEL_MIN_MUTUAL_INFO]["feature"].tolist()
+    selected = ranking[ranking["mutual_information"] >= config.TSFEL_MIN_MUTUAL_INFO][
+        "feature"
+    ].tolist()
 
     if not selected:
         selected = ranking.head(config.TSFEL_MAX_FEATURES)["feature"].tolist()
@@ -219,7 +235,9 @@ def ejecutar_seleccion_tsfel() -> None:
         print("No TSFEL features left after correlation filtering.")
         return
 
-    ranking, selected = clasificar_y_seleccionar_variables(tsfel_features, target.loc[tsfel_features.index])
+    ranking, selected = clasificar_y_seleccionar_variables(
+        tsfel_features, target.loc[tsfel_features.index]
+    )
 
     ranking.to_csv(RANKING_FILE, index=False)
     with open(SELECTED_FEATURES_FILE, "w", encoding="utf-8") as file:
