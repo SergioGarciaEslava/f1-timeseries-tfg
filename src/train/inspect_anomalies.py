@@ -22,10 +22,11 @@ except ModuleNotFoundError:
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-FINAL_DATASET_FILE = config.PROCESSED_DATA_DIR / "final_dataset.parquet"
-ANOMALY_SCORES_FILE = config.ANOMALY_DIR / "anomaly_scores.parquet"
-ANOMALY_BY_LAP_FILE = config.ANOMALY_DIR / "anomaly_by_lap.parquet"
-INSPECTION_SUMMARY_FILE = config.ANOMALY_DIR / "inspected_anomalies_summary.csv"
+FINAL_DATASET_FILE = config.paths.processed_data_dir / "final_dataset.parquet"
+ANOMALY_SCORES_FILE = config.paths.anomaly_dir / "anomaly_scores.parquet"
+ANOMALY_BY_LAP_FILE = config.paths.anomaly_dir / "anomaly_by_lap.parquet"
+INSPECTION_SUMMARY_FILE = config.paths.anomaly_dir / "inspected_anomalies_summary.csv"
+ANOMALY_PLOTS_OUTPUT_DIR = config.paths.anomaly_dir / "plots"
 TELEMETRY_COLUMNS = [
     "LapUID",
     "SampleInLap",
@@ -243,7 +244,7 @@ def seleccionar_vueltas_anomalas_principales(
         ascending=[False, False],
         kind="mergesort",
     ).reset_index(drop=True)
-    return ranking.head(int(config.ANOMALY_PLOTS_TOP_LAPS)).copy()
+    return ranking.head(int(config.anomaly.plots_top_laps)).copy()
 
 
 def construir_fila_referencia_faltante(target_lap: pd.Series) -> dict[str, object]:
@@ -1115,9 +1116,9 @@ def inspeccionar_una_vuelta(
         return summary_row
 
     base_name = crear_nombre_seguro(str(target_lap["LapUID"]))
-    comparison_path = config.ANOMALY_PLOTS_OUTPUT_DIR / f"{base_name}_comparison.png"
-    delta_path = config.ANOMALY_PLOTS_OUTPUT_DIR / f"{base_name}_delta.png"
-    track_path = config.ANOMALY_PLOTS_OUTPUT_DIR / f"{base_name}_track.png"
+    comparison_path = ANOMALY_PLOTS_OUTPUT_DIR / f"{base_name}_comparison.png"
+    delta_path = ANOMALY_PLOTS_OUTPUT_DIR / f"{base_name}_delta.png"
+    track_path = ANOMALY_PLOTS_OUTPUT_DIR / f"{base_name}_track.png"
 
     if reference_lap is not None:
         reference_samples = unir_muestras_vuelta(
@@ -1189,7 +1190,7 @@ def ejecutar_inspeccion_anomalias() -> None:
         return
 
     anomaly_scores, anomaly_by_lap = input_tables
-    asegurar_directorios([config.ANOMALY_PLOTS_OUTPUT_DIR])
+    asegurar_directorios([ANOMALY_PLOTS_OUTPUT_DIR])
 
     top_laps = seleccionar_vueltas_anomalas_principales(anomaly_by_lap)
     if top_laps.empty:
@@ -1281,7 +1282,7 @@ def ejecutar_inspeccion_anomalias() -> None:
     )
     print(f"Saved anomaly inspection summary: {INSPECTION_SUMMARY_FILE}")
     print(
-        f"Generated visual inspections for {generated_plots} laps in: {config.ANOMALY_PLOTS_OUTPUT_DIR}"
+        f"Generated visual inspections for {generated_plots} laps in: {ANOMALY_PLOTS_OUTPUT_DIR}"
     )
 
 

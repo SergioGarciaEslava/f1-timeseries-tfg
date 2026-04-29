@@ -9,12 +9,12 @@ import seaborn as sns
 from src import config
 from src.utils import imprimir_fase
 
-METRICS_CSV_FILE = config.ARTIFACTS_DIR / "model_results.csv"
-PREDICTIONS_FILE = config.ARTIFACTS_DIR / "test_predictions.parquet"
-SUMMARY_TABLE_FILE = config.EVALUATION_DIR / "model_comparison.csv"
-METRICS_PLOT_FILE = config.EVALUATION_DIR / "metrics_barplot.png"
-SCATTER_PLOT_FILE = config.EVALUATION_DIR / "real_vs_predicted.png"
-RESIDUAL_PLOT_FILE = config.EVALUATION_DIR / "residuals_histogram.png"
+METRICS_CSV_FILE = config.paths.evaluation_dir / "model_results.csv"
+PREDICTIONS_FILE = config.paths.artifacts_dir / "test_predictions.parquet"
+SUMMARY_TABLE_FILE = config.paths.evaluation_dir / "model_comparison.csv"
+METRICS_PLOT_FILE = config.paths.evaluation_dir / "metrics_barplot.png"
+SCATTER_PLOT_FILE = config.paths.evaluation_dir / "real_vs_predicted.png"
+RESIDUAL_PLOT_FILE = config.paths.evaluation_dir / "residuals_histogram.png"
 
 
 def crear_grafico_metricas(metrics: pd.DataFrame) -> None:

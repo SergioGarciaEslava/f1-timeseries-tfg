@@ -4,34 +4,40 @@ Edita este fichero para controlar que datos se cargan y que fases se ejecutan.
 """
 
 from pathlib import Path
+from dataclasses import dataclass, field
+from typing import Optional
 
-# -----------------------------------------------------------------------------
-# Rutas
-# -----------------------------------------------------------------------------
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CACHE_DIR = PROJECT_ROOT / "cache"
 
-DATA_DIR = PROJECT_ROOT / "data"
-RAW_DATA_DIR = DATA_DIR / "raw"
-INTERIM_DATA_DIR = DATA_DIR / "interim"
-PROCESSED_DATA_DIR = DATA_DIR / "processed"
-ARTIFACTS_DIR = DATA_DIR / "artifacts"
-FEATURE_SELECTION_DIR = ARTIFACTS_DIR / "feature_selection"
-MODELS_DIR = ARTIFACTS_DIR / "models"
-EVALUATION_DIR = ARTIFACTS_DIR / "evaluation"
-ANOMALY_DIR = ARTIFACTS_DIR / "anomaly"
+@dataclass
+class PathConfig:
+    project_root: Path = field(
+        default_factory=lambda: Path(__file__).resolve().parents[1]
+    )
 
-# -----------------------------------------------------------------------------
-# Fases del pipeline
-# -----------------------------------------------------------------------------
-RUN_EXTRACT_PHASE = False
-RUN_BUILD_BASE_PHASE = False
-RUN_TSFEL_SELECTION_PHASE = False
-RUN_BUILD_FINAL_PHASE = False
-RUN_TRAIN_PHASE = True
-RUN_EVALUATION_PHASE = False
-RUN_ANOMALY_PHASE = False
-RUN_INSPECT_ANOMALY_PHASE = False
+    def __post_init__(self):
+        self.cache_dir = self.project_root / "cache"
+        self.data_dir = self.project_root / "data"
+        self.raw_data_dir = self.data_dir / "raw"
+        self.interim_data_dir = self.data_dir / "interim"
+        self.processed_data_dir = self.data_dir / "processed"
+        self.artifacts_dir = self.data_dir / "artifacts"
+        self.feature_selection_dir = self.artifacts_dir / "feature_selection"
+        self.models_dir = self.artifacts_dir / "models"
+        self.evaluation_dir = self.artifacts_dir / "evaluation"
+        self.anomaly_dir = self.artifacts_dir / "anomaly"
+
+
+@dataclass
+class PipelineConfig:
+
+    run_extract_phase: bool = False
+    run_build_base_phase: bool = False
+    run_tsfel_selection_phase: bool = False
+    run_build_final_phase: bool = False
+    run_train_phase: bool = True
+    run_evaluation_phase: bool = False
+    run_inspect_anomaly_phase: bool = False
+
 
 # -----------------------------------------------------------------------------
 # Configuracion de extraccion con FastF1
@@ -333,85 +339,84 @@ TSFEL_INPUT_COLUMNS = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"
 # -----------------------------------------------------------------------------
 # Configuracion de seleccion de variables TSFEL
 # -----------------------------------------------------------------------------
-TSFEL_SELECTION_MAX_LAPS = 60
-TSFEL_MAX_NAN_RATIO = 0.30
-TSFEL_CORRELATION_THRESHOLD = 0.95
-TSFEL_MAX_FEATURES = 60
-TSFEL_MIN_MUTUAL_INFO = 0.0001
-
-# -----------------------------------------------------------------------------
-# Configuracion de entrenamiento
-# -----------------------------------------------------------------------------
-TARGET_COLUMN = "y_delta_d_1s"
-TEST_LAP_RATIO = 0.20
-RANDOM_STATE = 42
-
-# Filtros opcionales sobre el dataset final ya creado.
-# No reconstruyen el pipeline; solo limitan lo que lee train_baseline.py.
-TRAIN_YEARS = [2021, 2022, 2023]
-TRAIN_TSFEL_MAX_FEATURES = 30
-
-# Limites opcionales de RAM para entrenamiento local con datasets grandes.
-TRAIN_MAX_ROWS = 30_000
-TEST_MAX_ROWS = 10_000
-RANDOM_FOREST_N_ESTIMATORS = 50
-RANDOM_FOREST_MAX_DEPTH = 10
-RANDOM_FOREST_MAX_SAMPLES = 30_000
-
-# Validacion cruzada GroupKFold.
-# CV_MAX_ROWS puede ser menor que TRAIN_MAX_ROWS para acelerar el CV.
-RUN_CV = True
-CV_N_SPLITS = 5
-CV_MAX_ROWS = 10_000
 
 
-DECISION_TREE_MAX_DEPTH = 12
-RANDOM_FOREST_N_ESTIMATORS = 250
-RANDOM_FOREST_MAX_DEPTH = 18
+@dataclass
+class TsfelConfig:
+    tsfel_selection_max_laps: int = 60
+    tsfel_max_nan_ratio: float = 0.30
+    tsfel_correlation_threshold: float = 0.95
+    tsfel_max_features: int = 60
+    tsfel_min_mutual_info: float = 0.0001
 
 
-# -----------------------------------------------------------------------------
-# Optimizacion de hiperparametros con Optuna
-# -----------------------------------------------------------------------------
-RUN_OPTUNA = True
-OPTUNA_N_TRIALS = 5
-OPTUNA_TIMEOUT_PER_MODEL = 600  # segundos por modelo
-OPTUNA_MODELS = [
-    "RandomForest",
-    "HistGradientBoostingRegressor",
-    "XGBoost",
-    "LightGBM",
-]
+@dataclass
+class TrainConfig:
+    target_column: str = "y_delta_d_1s"
+    test_lap_ratio: float = 0.20
+    random_state: int = 42
+    train_max_rows: Optional[int] = 30_000
+    test_max_rows: Optional[int] = 10_000
+    cv_max_rows: Optional[int] = 10_000
+    cv_n_splits: int = 5
+    random_forest_n_estimators: int = 250
+    random_forest_max_depth: int = 18
+    random_forest_max_samples: Optional[int] = 30_000
+    random_forest_n_jobs: int = 1
+    decision_tree_max_depth: int = 12
+    # run_cv, run_optuna y run_anomaly_detection son subfases del entrenamiento,
+    # no fases del pipeline global.
+    run_cv: bool = True
+    run_optuna: bool = True
+    run_anomaly_detection: bool = True
 
-# -----------------------------------------------------------------------------
-# Configuracion de deteccion de anomalias
-# -----------------------------------------------------------------------------
-ANOMALY_MODEL_NAME = "best"
-ANOMALY_SCORE_TYPE = "absolute_residual"
 
-ANOMALY_THRESHOLD_METHOD = "quantile"
-ANOMALY_THRESHOLD_QUANTILE = 0.99
-ANOMALY_SCORE_BATCH_ROWS = 50_000
-ANOMALY_SCORE_WRITE_ROWS = 100_000
+@dataclass
+class OptunaConfig:
+    models: list = field(
+        default_factory=lambda: [
+            "RandomForest",
+            "HistGradientBoostingRegressor",
+            "XGBoost",
+            "LightGBM",
+        ]
+    )
+    n_trials: int = 5
+    # timeout_per_model evita que un modelo lento bloquee el resto del estudio.
+    timeout_per_model: int = 600
 
-ANOMALY_USE_ADWIN = True
-ADWIN_DELTA = 0.002
-ADWIN_CLOCK = 32
 
-# Detectores opcionales. Estan desactivados por defecto.
-ANOMALY_USE_KSWIN = False
-KSWIN_ALPHA = 0.005
-KSWIN_WINDOW_SIZE = 100
-KSWIN_STAT_SIZE = 30
+@dataclass
+class AnomalyConfig:
+    model_name: str = "best"
+    score_type: str = "absolute_residual"
+    threshold_method: str = "quantile"
+    # el umbral se calcula sobre train para no filtrar con informacion del futuro.
+    threshold_quantile: float = 0.99
+    score_batch_rows: int = 50_000
+    score_write_rows: int = 100_000
+    top_n: int = 50
+    plots_top_laps: int = 10
+    time_sort_columns: list = field(
+        default_factory=lambda: ["Year", "GP", "Driver", "LapUID", "SampleInLap"]
+    )
+    # ADWIN activo por defecto; KSWIN y PageHinkley quedan para ajuste posterior.
+    use_adwin: bool = True
+    adwin_delta: float = 0.002
+    adwin_clock: int = 32
+    use_kswin: bool = False
+    kswin_alpha: float = 0.005
+    kswin_window_size: int = 100
+    kswin_stat_size: int = 30
+    use_pagehinkley: bool = False
+    pagehinkley_min_instances: int = 30
+    pagehinkley_delta: float = 0.005
+    pagehinkley_threshold: float = 50.0
 
-ANOMALY_USE_PAGEHINKLEY = False
-PAGEHINKLEY_MIN_INSTANCES = 30
-PAGEHINKLEY_DELTA = 0.005
-PAGEHINKLEY_THRESHOLD = 50.0
 
-ANOMALY_USE_HALFSPACETREES = False
-
-ANOMALY_TIME_SORT_COLUMNS = ["Year", "GP", "Driver", "LapUID", "SampleInLap"]
-ANOMALY_TOP_N = 50
-ANOMALY_PLOTS_TOP_LAPS = 10
-ANOMALY_PLOTS_OUTPUT_DIR = ANOMALY_DIR / "plots"
+paths = PathConfig()
+pipeline = PipelineConfig()
+train = TrainConfig()
+tsfel = TsfelConfig()
+optuna = OptunaConfig()
+anomaly = AnomalyConfig()
