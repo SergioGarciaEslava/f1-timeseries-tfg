@@ -35,7 +35,7 @@ class PipelineConfig:
     run_tsfel_selection_phase: bool = False
     run_build_final_phase: bool = False
     run_train_phase: bool = True
-    run_evaluation_phase: bool = False
+    run_evaluation_phase: bool = True
     run_inspect_anomaly_phase: bool = False
 
 
@@ -343,11 +343,11 @@ TSFEL_INPUT_COLUMNS = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"
 
 @dataclass
 class TsfelConfig:
-    tsfel_selection_max_laps: int = 60
-    tsfel_max_nan_ratio: float = 0.30
-    tsfel_correlation_threshold: float = 0.95
-    tsfel_max_features: int = 60
-    tsfel_min_mutual_info: float = 0.0001
+    tsfel_selection_max_laps: int = 100
+    tsfel_max_nan_ratio: float = 0.20
+    tsfel_correlation_threshold: float = 0.90
+    tsfel_max_features: int = 35
+    tsfel_min_mutual_info: float = 0.0005
 
 
 @dataclass

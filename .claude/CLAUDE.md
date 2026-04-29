@@ -13,6 +13,8 @@
 - Prefiere cambios pequenos que el usuario pueda revisar y defender.
 - Pregunta antes de reescrituras amplias, cambios metodologicos o ejecuciones caras.
 - Usa prosa directa, especifica y sin relleno generico.
+- Comentarios en codigo: solo cuando el PORQUÉ no es obvio (decision tecnica, restriccion oculta). Nunca repitas lo que ya dice el nombre o el codigo.
+- Actualiza `README.md` siempre que un cambio afecte al pipeline, la metodologia, los artefactos generados o los parametros de configuracion descritos en el.
 
 ## Reglas metodologicas
 
@@ -30,6 +32,7 @@
 - `main.py` ejecuta las fases activadas en `src/config.py`.
 - Orden: `extract_data` -> `build_dataset` base -> `feature_selection_tsfel` -> `build_dataset` final -> `train_baseline` -> `evaluate_models` -> `detect_anomalies` -> `inspect_anomalies`.
 - Revisa los flags `RUN_*` antes de ejecutar el pipeline.
+- El config usa dataclasses: accede siempre via `config.tsfel.*`, `config.train.*`, `config.paths.*`, etc. Las constantes planas (`config.RANDOM_STATE`, `config.TARGET_COLUMN`, etc.) estan rotas.
 
 ## Comandos
 

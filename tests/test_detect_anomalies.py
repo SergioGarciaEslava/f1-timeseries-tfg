@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src import detect_anomalies
+from src.train import detect_anomalies
 
 
 class DetectAnomaliesTests(unittest.TestCase):
