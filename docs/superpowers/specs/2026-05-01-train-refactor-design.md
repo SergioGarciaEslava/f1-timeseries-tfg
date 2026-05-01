@@ -127,9 +127,9 @@ src/train/
 - `ejecutar_entrenamiento()` — orquestación.
 - `_ejecutar_deteccion_anomalias(...)` — glue con `detect_anomalies`.
 
-### 3.7 Cambios externos al refactor
+### 3.7 Cambios externos al orquestador
 
-**`src/train/detect_anomalies.py:16-19`** — única edición fuera de `src/train/`:
+**`src/train/detect_anomalies.py:16-19`** — única edición fuera de `train_baseline.py`:
 ```python
 # antes
 from src.train.train_baseline import (
@@ -298,7 +298,7 @@ Tiempo estimado con palancas aplicadas: 87-128 min ≈ 1.5-2.1h.
 | Cambio de visibilidad (`_normalizar_tabla` → `normalizar_tabla` etc.) | Documentado: dejan de fingir privacidad porque ya tenían consumidor externo |
 | `optimize_hyperparams.py` desaparece | Verificado: solo tenía un consumidor (`train_baseline`) con import lazy |
 | Constantes duplicadas tras el split | Tras el refactor: `grep` de cada constante para confirmar fichero único |
-| Ciclo de imports | Módulos hojas (`data_loading`, `preprocessing`, `models`) no se importan entre sí |
+| Ciclo de imports | `preprocessing.py` y `models.py` quedan como módulos hoja; `data_loading.py`, `cross_validation.py` y `hyperparameter_search.py` solo dependen hacia abajo |
 
 ---
 

@@ -13,11 +13,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from src.config import config
-from src.train.train_baseline import (
-    CATEGORICAL_COLUMNS,
-    _normalizar_tabla,
-    predecir_features_modelo,
-)
+from src.train.models import predecir_features_modelo
+from src.train.preprocessing import CATEGORICAL_COLUMNS, normalizar_tabla
 from src.utils import asegurar_directorios
 
 try:
@@ -278,7 +275,7 @@ def iterar_tablas_puntuacion_completa(
     """Lee el dataset final por lotes sin aplicar el filtro de TRAIN_YEARS."""
     parquet = pq.ParquetFile(FINAL_DATASET_FILE)
     for batch in parquet.iter_batches(batch_size=batch_size, columns=columns):
-        data = _normalizar_tabla(batch.to_pandas())
+        data = normalizar_tabla(batch.to_pandas())
         if not data.empty:
             yield data
 

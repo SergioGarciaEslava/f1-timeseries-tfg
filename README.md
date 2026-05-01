@@ -60,8 +60,12 @@ f1-timeseries-tfg/
 │   │   ├── parquet_io.py
 │   │   └── _summary.py
 │   └── train/
+│       ├── data_loading.py
+│       ├── preprocessing.py
+│       ├── models.py
+│       ├── cross_validation.py
+│       ├── hyperparameter_search.py
 │       ├── train_baseline.py
-│       ├── optimize_hyperparams.py
 │       ├── detect_anomalies.py
 │       ├── evaluate_models.py
 │       └── inspect_anomalies.py
@@ -93,7 +97,7 @@ flowchart TD
     E4 --> H[Phase 8: src/train/inspect_anomalies.py]
 ```
 
-`train_baseline.py` es ahora el punto único de ejecución del entrenamiento. Dentro de esa fase se ejecutan CV, Optuna, entrenamiento final, evaluación en test y detección de anomalías si sus flags están activos.
+`train_baseline.py` es el orquestador de entrenamiento. Dentro de esa fase se ejecutan CV, Optuna, entrenamiento final, evaluación en test y detección de anomalías si sus flags están activos. La lógica auxiliar vive en módulos específicos de `src/train/` para mantener separadas carga de datos, preprocesado, modelos, CV y búsqueda de hiperparámetros.
 
 ## Módulos principales
 
@@ -117,19 +121,31 @@ flowchart TD
 
 Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventanas, criterios de limpieza o política de selección de features.
 
-- `src/train/train_baseline.py`
+- `src/train/data_loading.py`
   - Divide train/test por `LapUID`.
   - Carga solo vueltas y columnas necesarias desde `final_dataset.parquet`.
+  - Selecciona columnas de entrenamiento y recorta TSFEL según el ranking guardado.
+
+- `src/train/preprocessing.py`
   - Aplica downcast de tipos para reducir memoria.
   - Codifica categóricas con OHE alineado entre train y test.
+
+- `src/train/models.py`
+  - Construye modelos baseline y modelos optimizables.
+  - Calcula métricas de regresión.
+  - Carga modelos guardados y aplica predicción con el scaler persistido.
+
+- `src/train/cross_validation.py`
   - Ejecuta GroupKFold con grupos por vuelta.
-  - Ejecuta Optuna importando los espacios de búsqueda desde `optimize_hyperparams.py`.
+
+- `src/train/hyperparameter_search.py`
+  - Define `espacio_busqueda(trial, model_name)`.
+  - Ejecuta Optuna con GroupKFold y guarda mejores parámetros y trials.
+
+- `src/train/train_baseline.py`
+  - Orquesta split, CV, Optuna, entrenamiento final, evaluación en test y anomalías.
   - Entrena modelos finales y guarda métricas, predicciones y modelos.
   - Llama a `detect_anomalies.py` para puntuar anomalías y drift.
-
-- `src/train/optimize_hyperparams.py`
-  - Solo contiene `espacio_busqueda(trial, model_name)`.
-  - No ejecuta estudios Optuna ni entrena modelos por su cuenta.
 
 - `src/train/detect_anomalies.py`
   - Contiene helpers de scoring por lotes.
@@ -242,7 +258,7 @@ optuna.n_trials
 optuna.timeout_per_model
 ```
 
-`optimize_hyperparams.py` solo define los rangos. `train_baseline.py` crea los estudios, evalúa con GroupKFold y guarda:
+`hyperparameter_search.py` define los rangos y crea los estudios Optuna. Evalúa con GroupKFold y guarda:
 
 - `data/artifacts/optuna_best_params.json`
 - `data/artifacts/optuna_trials.csv`
