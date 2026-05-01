@@ -178,22 +178,39 @@ Columnas actuales:
 
 Cambios propuestos:
 
-- añadir `signed_residual`;
-- mantener `residual` como alias de `signed_residual` solo si se decide migrar nombres;
-- preferencia recomendada: dejar `residual` como firmado y `anomaly_score` como absoluto;
+- añadir `prediction_error`;
+- conservar `residual` con su semántica actual si ya representa error absoluto;
+- añadir `absolute_error` como alias explícito del error absoluto si se quiere evitar ambigüedad;
 - añadir `severity`;
 - añadir `threshold`;
-- añadir `warning_threshold`.
+- añadir `visual_warning_threshold`.
 
 Decisión recomendada:
 
 ```text
-signed_residual = y_true - y_hat
-anomaly_score = abs(signed_residual)
+prediction_error = y_hat - y_true
+absolute_error = abs(prediction_error)
+anomaly_score = absolute_error
 is_anomaly = anomaly_score > threshold
 ```
 
-El nombre `residual` puede conservarse como absoluto por compatibilidad, pero la UI debe leer `signed_residual` si existe. Si se cambia semántica de `residual`, hay que actualizar README y tests.
+Interpretación:
+
+```text
+prediction_error > 0 -> el modelo esperaba más distancia de la que realmente recorrió el coche.
+prediction_error < 0 -> el coche recorrió más distancia de la esperada por el modelo.
+```
+
+Ejemplo:
+
+```text
+y_true = 10.8
+y_hat = 29.2
+prediction_error = 29.2 - 10.8 = +18.4
+anomaly_score = 18.4
+```
+
+El nombre `residual` debe conservarse como está al principio para no romper código existente. La UI debe usar `prediction_error` para dirección y `anomaly_score` para severidad. Si más adelante se cambia la semántica de `residual`, hay que hacerlo en una migración explícita con README y tests.
 
 ### Resumen por vuelta
 
@@ -309,7 +326,7 @@ Uso previsto:
 - marcas contextuales opcionales en timeline;
 - evidencia metodológica secundaria.
 
-No debe dominar la UI. La defensa principal debe centrarse en residual, telemetría y explicación local.
+No debe dominar la UI. La defensa principal debe centrarse en error de predicción, telemetría y explicación local.
 
 ## Artefactos nuevos propuestos
 
@@ -317,26 +334,27 @@ No debe dominar la UI. La defensa principal debe centrarse en residual, telemetr
 
 Columnas nuevas mínimas:
 
-- `signed_residual`
+- `prediction_error`
+- `absolute_error`
 - `severity`
 - `threshold`
-- `warning_threshold`
+- `visual_warning_threshold`
 
 Severidad propuesta:
 
 ```text
-normal: anomaly_score <= warning_threshold
-warning: warning_threshold < anomaly_score <= threshold
+normal: anomaly_score <= visual_warning_threshold
+warning: visual_warning_threshold < anomaly_score <= threshold
 high: anomaly_score > threshold
 ```
 
 Regla recomendada:
 
 ```text
-warning_threshold = threshold * 0.75
+visual_warning_threshold = threshold * 0.75
 ```
 
-Esta regla es simple y fácil de explicar. Si se quiere más rigor después, puede sustituirse por otro cuantíl de train, por ejemplo p95.
+Esta regla es simple y fácil de explicar, pero debe documentarse como categoría visual derivada. `warning` no representa una clase real etiquetada; solo ayuda a leer el dashboard. Si se quiere más rigor después, puede sustituirse por otro cuantíl de train, por ejemplo p95.
 
 ### `thresholds.json` enriquecido
 
@@ -351,11 +369,11 @@ Campos propuestos:
 ```json
 {
   "model_name": "XGBoost",
-  "score_type": "absolute_signed_residual",
+  "score_type": "absolute_prediction_error",
   "threshold_method": "quantile",
   "threshold_quantile": 0.99,
   "threshold": 8.0,
-  "warning_threshold": 6.0,
+  "visual_warning_threshold": 6.0,
   "source_split": "train",
   "scored_samples": 400273,
   "scored_years": [2021, 2022, 2023, 2024, 2025]
@@ -487,6 +505,55 @@ No debe:
 - leer el dataset completo en memoria;
 - depender de Streamlit.
 
+### Punto crítico: reconstrucción de features
+
+La parte delicada de SHAP no es llamar a la librería, sino reconstruir exactamente la matriz que vio el modelo.
+
+Hay que preservar:
+
+- columnas usadas en entrenamiento;
+- columnas descartadas;
+- orden exacto de features;
+- one-hot encoding de categóricas;
+- scaler aplicado;
+- ranking TSFEL usado;
+- modelo activo que generó las anomalías.
+
+Sin ese contrato, SHAP puede explicar una matriz con columnas desordenadas o inconsistentes.
+
+Artefactos recomendados:
+
+```text
+data/artifacts/models/feature_columns.json
+data/artifacts/models/preprocessing_metadata.json
+data/artifacts/models/model_metadata.json
+```
+
+Campos mínimos de `feature_columns.json`:
+
+```json
+{
+  "model_name": "XGBoost",
+  "feature_columns": ["Speed", "Throttle", "RPM"],
+  "categorical_columns": ["GP", "Driver", "Team", "Compound", "FreshTyre"],
+  "target_column": "y_delta_d_1s",
+  "created_by": "src.train.train_baseline"
+}
+```
+
+Campos mínimos de `preprocessing_metadata.json`:
+
+```json
+{
+  "scaler_file": "data/artifacts/models/linear_scaler.joblib",
+  "encoding": "pandas_get_dummies_aligned_to_train",
+  "drop_columns": ["LapUID", "y_delta_d_1s"],
+  "uses_tsfel_ranking": true
+}
+```
+
+No es obligatorio migrar inmediatamente a un `model_pipeline.joblib`, pero sería la opción más robusta a medio plazo. Para la primera versión basta con persistir `feature_columns.json` y reutilizar las funciones existentes de preprocesado sin duplicar lógica.
+
 ### Config propuesta
 
 Añadir a `src/config/config.py`:
@@ -557,6 +624,12 @@ Motivo:
 - suficiente para defensa de TFG;
 - evita perder tiempo con build, bundlers, APIs o React.
 
+Limitación aceptada:
+
+- Streamlit permite una interfaz sobria, limpia y funcional, pero no da el mismo control visual fino que React.
+- Para este TFG, la decisión pragmática es priorizar una herramienta defendible y conectada a datos reales.
+- El dashboard no debe intentar parecer una web de marketing perfecta; debe parecer una herramienta analítica clara.
+
 ### Ruta propuesta
 
 Entrada:
@@ -604,6 +677,99 @@ No permitido:
 - calcular SHAP completo;
 - modificar artefactos;
 - cargar `final_dataset.parquet` completo si solo hace falta una vuelta.
+
+## Contratos de datos de componentes
+
+Estos contratos son la frontera entre pipeline y dashboard. Los componentes no deben conocer detalles internos de entrenamiento ni reconstruir datos por su cuenta.
+
+### `CircuitAnomalyMap`
+
+Entrada esperada:
+
+| Columna | Tipo | Obligatoria | Descripción |
+|---|---:|---:|---|
+| `X` | float | sí | Coordenada longitudinal FastF1. |
+| `Y` | float | sí | Coordenada lateral FastF1. |
+| `Distance` | float | sí | Distancia acumulada dentro de vuelta. |
+| `SampleInLap` | int | sí | Índice temporal a 1 Hz dentro de la vuelta. |
+| `severity` | string | sí | `normal`, `warning` o `high`. |
+| `anomaly_score` | float | sí | Error absoluto usado como score. |
+| `prediction_error` | float | no | Error firmado `y_hat - y_true`. |
+| `is_anomaly` | bool | sí | Muestra por encima de threshold. |
+
+Salida visual:
+
+- circuito real;
+- segmentos por severidad;
+- punto seleccionado;
+- tooltip técnico.
+
+### `TelemetryPanel`
+
+Entrada esperada:
+
+| Columna | Tipo | Obligatoria | Descripción |
+|---|---:|---:|---|
+| `Distance` | float | no | Eje X preferido. |
+| `SampleInLap` | int | sí | Eje X fallback. |
+| `Speed` | float | sí | Velocidad. |
+| `Throttle` | float | sí | Acelerador. |
+| `Brake` | bool/int/float | sí | Freno. |
+| `RPM` | float | sí | Revoluciones. |
+| `y_true` | float | sí | Distancia real siguiente segundo. |
+| `y_hat` | float | sí | Distancia esperada por el modelo. |
+| `prediction_error` | float | sí | Error firmado `y_hat - y_true`. |
+| `anomaly_score` | float | sí | Error absoluto. |
+| `severity` | string | sí | Severidad visual. |
+
+### `SelectedAnomalyPanel`
+
+Entrada esperada:
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---:|---:|---|
+| `LapUID` | string | sí | Vuelta seleccionada. |
+| `Year` | int | sí | Temporada. |
+| `GP` | string | sí | Gran Premio. |
+| `Driver` | string | sí | Piloto. |
+| `LapNumber` | int | sí | Número de vuelta. |
+| `SampleInLap` | int | sí | Muestra seleccionada. |
+| `Distance` | float | no | Distancia de la muestra. |
+| `y_true` | float | sí | Valor real. |
+| `y_hat` | float | sí | Valor predicho. |
+| `prediction_error` | float | sí | Error firmado. |
+| `anomaly_score` | float | sí | Score absoluto. |
+| `threshold` | float | sí | Umbral de anomalía. |
+| `visual_warning_threshold` | float | sí | Umbral visual de warning. |
+| `severity` | string | sí | Severidad visual. |
+
+### `ExplainabilityPanel`
+
+Entrada esperada desde `shap_local.parquet`:
+
+| Columna | Tipo | Obligatoria | Descripción |
+|---|---:|---:|---|
+| `LapUID` | string | sí | Vuelta explicada. |
+| `SampleInLap` | int | sí | Muestra explicada. |
+| `feature` | string | sí | Nombre de variable. |
+| `feature_value` | float/string | sí | Valor de la variable en la muestra. |
+| `shap_value` | float | sí | Contribución SHAP firmada. |
+| `abs_shap_value` | float | sí | Magnitud para ordenar. |
+| `rank` | int | sí | Orden local. |
+| `model` | string | sí | Modelo explicado. |
+
+### `ModelMetricsPanel`
+
+Entrada esperada:
+
+| Columna/campo | Fuente | Obligatorio | Descripción |
+|---|---|---:|---|
+| `model` | `model_results.csv` | sí | Modelo. |
+| `R2` | `model_results.csv` | sí | Coeficiente de determinación. |
+| `RMSE` | `model_results.csv` | sí | Error cuadrático medio raíz. |
+| `MAE` | `model_results.csv` | sí | Error absoluto medio. |
+| `threshold` | `thresholds.json` | sí | Umbral usado por anomalías. |
+| `model_name` | `thresholds.json` | sí | Modelo usado para scoring. |
 
 ### Componentes
 
@@ -685,7 +851,7 @@ Comportamiento:
 - dibujar circuito con línea fina;
 - colorear segmentos warning/high;
 - mostrar puntos anómalos;
-- tooltip con muestra, distancia, residual, severidad;
+- tooltip con muestra, distancia, `prediction_error`, `anomaly_score` y severidad;
 - mantener aspect ratio igual.
 
 Implementación:
@@ -718,7 +884,7 @@ Datos:
 - `severity`;
 - `y_true`;
 - `y_hat`;
-- `signed_residual`;
+- `prediction_error`;
 - `anomaly_score`;
 - `threshold`.
 
@@ -730,7 +896,7 @@ Campos:
 - `Severity`;
 - `Actual next-second distance`;
 - `Predicted next-second distance`;
-- `Signed residual`;
+- `Prediction error`;
 - `Absolute score`;
 - `Threshold`.
 
@@ -794,7 +960,7 @@ Contiene:
 - `Throttle`;
 - `Brake`;
 - `RPM`;
-- `signed_residual` o `anomaly_score`;
+- `prediction_error` o `anomaly_score`;
 - opcional: `y_true` vs `y_hat`.
 
 Cada canal usa `TelemetryChart`.
@@ -880,6 +1046,12 @@ Palabras guía:
 - profesional;
 - premium sin ornamentación.
 
+Regla operativa:
+
+- si una decisión visual compite con los datos, eliminarla;
+- si un color no comunica estado, quitarlo;
+- si un efecto no mejora la lectura, quitarlo.
+
 ### Paleta
 
 Tokens propuestos:
@@ -905,7 +1077,7 @@ Tokens propuestos:
 
 Uso:
 
-- `--danger`: solo anomalías high, residual crítico o marcador seleccionado;
+- `--danger`: solo anomalías high, `prediction_error` crítico o marcador seleccionado;
 - `--warning`: anomalías warning;
 - `--ok`: señal normal o estado correcto;
 - `--explain`: SHAP/explicabilidad;
@@ -1053,11 +1225,12 @@ Datos reales obligatorios desde primera versión:
 - vuelta seleccionada;
 - `y_true`;
 - `y_hat`;
+- `prediction_error`;
 - `anomaly_score`;
 - `is_anomaly`;
 - telemetría `Speed`, `Throttle`, `Brake`, `RPM`;
 - circuito con `X`, `Y` cuando existan;
-- residual/score en telemetría.
+- error/score en telemetría.
 
 Datos mock permitidos temporalmente:
 
@@ -1070,36 +1243,52 @@ Regla:
 
 Todo dato mock debe estar aislado y ser fácil de reemplazar. No debe mezclarse dentro de funciones de carga de datos reales sin etiqueta clara.
 
+Norma adicional:
+
+- todo dato derivado debe estar etiquetado como `derived` o `estimated` cuando no sea una columna observada;
+- todo dato simulado debe vivir en un módulo separado, por ejemplo `src/dashboard/mock_data.py`;
+- los loaders reales de `src/dashboard/data.py` no deben fabricar valores simulados silenciosamente.
+
 ## Mejoras de detección de anomalías
 
-### Residual firmado
+### Error de predicción firmado
 
 Cambio recomendado en `construir_resultados_puntuacion`:
 
 ```text
-signed_residual = y_score - y_hat_score
-anomaly_score = abs(signed_residual)
+prediction_error = y_hat_score - y_score
+absolute_error = abs(prediction_error)
+anomaly_score = absolute_error
 ```
 
 Motivo:
 
 - permite explicar si el coche recorrió menos o más distancia de la esperada;
 - ayuda a interpretar frenada, tracción, pérdida de velocidad o comportamiento inesperado;
-- da sentido a textos como `Residual +18.4 m`.
+- da sentido a textos como `Prediction error +18.4 m`.
+
+Interpretación:
+
+```text
+prediction_error > 0 -> el modelo esperaba más distancia de la que realmente recorrió el coche.
+prediction_error < 0 -> el coche recorrió más distancia de la esperada por el modelo.
+```
 
 ### Severidad
 
 Añadir función pura:
 
 ```text
-clasificar_severidad(score, warning_threshold, threshold) -> str
+clasificar_severidad(score, visual_warning_threshold, threshold) -> str
 ```
 
 Reglas:
 
-- `normal`: score <= warning_threshold;
-- `warning`: warning_threshold < score <= threshold;
+- `normal`: score <= visual_warning_threshold;
+- `warning`: visual_warning_threshold < score <= threshold;
 - `high`: score > threshold.
+
+La severidad es una regla visual derivada. No es una etiqueta real de anomalía ni una clase validada contra ground truth.
 
 Tests:
 
@@ -1140,11 +1329,23 @@ Actualizar `README.md` cuando se implemente:
 
 - nueva fase de explicabilidad;
 - nuevos artefactos;
-- definición de residual firmado;
+- definición de `prediction_error`;
 - definición de severidad;
 - comando para lanzar dashboard;
 - advertencia de que SHAP se calcula solo para top anomalías;
 - limitación: sin etiquetas reales de anomalía.
+
+## Limitaciones metodológicas
+
+Estas limitaciones deben aparecer también en la memoria o en la explicación de defensa:
+
+- No existen etiquetas reales de anomalía en el dataset actual.
+- Una anomalía significa desviación respecto al comportamiento esperado por el modelo, no prueba directa de fallo físico, incidente o error de pilotaje.
+- `anomaly_score` mide magnitud de error de predicción, no gravedad deportiva real.
+- La severidad `normal`/`warning`/`high` es una categoría visual derivada del score.
+- SHAP explica contribuciones al output del modelo; no demuestra causalidad física directa.
+- El mapping de curva o `Turn` no existe en primera versión salvo estimación etiquetada.
+- Drift es evidencia secundaria sobre cambios en la distribución de scores, no el núcleo de la detección puntual.
 
 ## Testing
 
@@ -1152,7 +1353,8 @@ Actualizar `README.md` cuando se implemente:
 
 Actualizar `tests/test_detect_anomalies.py`:
 
-- verificar `signed_residual`;
+- verificar `prediction_error`;
+- verificar `absolute_error` si se añade como columna;
 - verificar `anomaly_score`;
 - verificar `severity`;
 - verificar umbral warning;
@@ -1243,9 +1445,111 @@ Mitigación:
 
 Mitigación:
 
-- implementar en tres pasos;
+- implementar en issues independientes;
 - aceptar timeline visual simple en primera versión;
 - dejar comparación con vuelta de referencia como mejora si retrasa lo principal.
+
+## Plan incremental por issues
+
+La spec no debe ejecutarse como una única tarea. Hay que partirla en issues pequeños para evitar cambios demasiado amplios.
+
+### Issue 1 - Enriquecer artefactos de anomalías
+
+Objetivo:
+
+```text
+Añadir prediction_error, absolute_error/anomaly_score, severity y thresholds enriquecidos.
+```
+
+Cambios previstos:
+
+- actualizar `src/train/detect_anomalies.py`;
+- añadir `prediction_error = y_hat - y_true`;
+- conservar `residual` con semántica actual;
+- añadir `visual_warning_threshold`;
+- añadir `severity`;
+- enriquecer `thresholds.json`;
+- actualizar tests de anomalías;
+- actualizar README.
+
+Criterio de aceptación:
+
+```text
+anomaly_scores.parquet contiene prediction_error, anomaly_score, threshold, visual_warning_threshold y severity.
+```
+
+### Issue 2 - Generar SHAP offline
+
+Objetivo:
+
+```text
+Crear src/train/explain_anomalies.py y guardar shap_local.parquet + shap_summary.json.
+```
+
+Cambios previstos:
+
+- persistir o reutilizar contrato de columnas de modelo;
+- cargar top anomalías;
+- reconstruir features con el mismo preprocesado;
+- calcular SHAP solo para top muestras;
+- guardar artefactos de explicabilidad;
+- añadir tests unitarios de transformación/formato;
+- actualizar README.
+
+Criterio de aceptación:
+
+```text
+SHAP se calcula solo para top anomalías, se persiste como artefacto y no se ejecuta desde Streamlit.
+```
+
+### Issue 3 - Dashboard base Streamlit/Plotly
+
+Objetivo:
+
+```text
+Crear app.py + src/dashboard/* leyendo artefactos reales.
+```
+
+Cambios previstos:
+
+- loaders de artefactos;
+- selector de vuelta/anomalía;
+- circuito Plotly con `X`, `Y`;
+- panel de anomalía;
+- panel de métricas;
+- telemetría por distancia;
+- estados vacíos;
+- estructura CSS mínima.
+
+Criterio de aceptación:
+
+```text
+El dashboard lee artefactos reales y muestra circuito, anomalía seleccionada, métricas y telemetría.
+```
+
+### Issue 4 - Pulido visual y documentación
+
+Objetivo:
+
+```text
+Cerrar estética warm dark, documentación y evidencia de defensa.
+```
+
+Cambios previstos:
+
+- CSS sobrio final;
+- responsive básico;
+- limpieza de componentes;
+- capturas;
+- README;
+- revisión de estados vacíos;
+- verificación manual con Streamlit.
+
+Criterio de aceptación:
+
+```text
+La interfaz es cálida, elegante, sin neón, conectada a datos reales y defendible en el TFG.
+```
 
 ## Alcance por versiones
 
@@ -1253,7 +1557,7 @@ Mitigación:
 
 Incluye:
 
-- residual firmado;
+- `prediction_error` firmado;
 - severidad;
 - artefactos de anomalía enriquecidos;
 - SHAP para top anomalías;
@@ -1326,7 +1630,7 @@ El dashboard queda fuera del pipeline. Se lanza manualmente y lee artefactos ya 
    - Produce artefactos reproducibles.
    - Es más fácil de documentar.
 
-3. Añadir `signed_residual`.
+3. Añadir `prediction_error`.
    - Es imprescindible para explicar anomalías con dirección.
 
 4. Mantener `anomaly_score` como absoluto.
@@ -1344,7 +1648,7 @@ El dashboard queda fuera del pipeline. Se lanza manualmente y lee artefactos ya 
 La tarea se considera correcta cuando:
 
 - existe una fase o módulo de explicabilidad que genera SHAP para top anomalías;
-- los scores incluyen residual firmado o equivalente;
+- los scores incluyen `prediction_error`;
 - las anomalías tienen severidad explícita;
 - el dashboard lee artefactos reales;
 - el circuito usa coordenadas reales `X`, `Y`;
@@ -1374,7 +1678,7 @@ Recomendación: mostrar el modelo usado para generar el artefacto. Comparar mode
 
 4. ¿Se debe cambiar semántica de la columna `residual`?
 
-Recomendación: añadir `signed_residual` y conservar `residual` como está al principio. Es menos arriesgado y evita romper código existente.
+Recomendación: añadir `prediction_error` y conservar `residual` como está al principio. Es menos arriesgado y evita romper código existente.
 
 ## Siguiente paso
 
