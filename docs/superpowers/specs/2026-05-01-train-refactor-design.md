@@ -252,12 +252,19 @@ Para defensa académica conviene reportar cobertura empírica tras el sampling.
 
 Por orden de impacto, no se implementan en este refactor:
 
-1. **Fix RAM `feature_selection.py:223`** — añadir `columns=` al `read_parquet`. Una línea. Desbloquea TSFEL en máquinas con ~8 GB libres.
-2. **Fix RAM `build_final_dataset.py:122-129`** — usar `pq.ParquetFile(...).schema.names`. Dos líneas.
-3. **TSFEL `n_jobs=1` en `features.py`** — una línea. Acelera phase 4 ~3-5x.
-4. **Activar `n_jobs=-1` en RF, XGBoost, LightGBM.** Ajustar `random_forest_n_jobs` en `TrainConfig` y `n_jobs` en los constructores de XGB/LGBM en `models.py` post-refactor.
-5. **Subir `tsfel.max_features` de 30 a 60-80.** Los gradient boosters (HistGB, XGB, LightGBM) aprovechan matrices anchas; RF aguanta sin problema con `max_features='sqrt'`. Cambio de una línea en `TsfelConfig`.
-6. **Tabla de palancas para budget 1-2h con prioridad en calidad y reproducibilidad:**
+1. **Crear spec separado para los fixes de RAM y tiempo del pipeline de datos.** Siguiente paso inmediato tras cerrar este refactor. Debe cubrir, como mínimo:
+   - §4.2 — `feature_selection.py:223` carga `base_dataset.parquet` entero (causa real del OOM al ejecutar TSFEL).
+   - §4.3 — `build_final_dataset.py:122-129` lee los dos parquets enteros solo para obtener nombres de columnas.
+   - §4.4 — `features.py:251` usa `tsfel.n_jobs=None` arrancando un pool de procesos por cada vuelta.
+
+   El spec debe medir el pico de RAM antes y después de cada fix (con `psutil` o `tracemalloc`) para que las mejoras sean defendibles, no solo intuitivas. Es un spec pequeño (3 cambios de 1-2 líneas cada uno + telemetría), pero **es el bloqueante real** para que el usuario pueda volver a ejecutar la fase de selección de features en su máquina.
+
+2. **Fix RAM `feature_selection.py:223`** — añadir `columns=` al `read_parquet`. Una línea. Desbloquea TSFEL en máquinas con ~8 GB libres. (Cubierto por #1.)
+3. **Fix RAM `build_final_dataset.py:122-129`** — usar `pq.ParquetFile(...).schema.names`. Dos líneas. (Cubierto por #1.)
+4. **TSFEL `n_jobs=1` en `features.py`** — una línea. Acelera phase 4 ~3-5x. (Cubierto por #1.)
+5. **Activar `n_jobs=-1` en RF, XGBoost, LightGBM.** Ajustar `random_forest_n_jobs` en `TrainConfig` y `n_jobs` en los constructores de XGB/LGBM en `models.py` post-refactor.
+6. **Subir `tsfel.max_features` de 30 a 60-80.** Los gradient boosters (HistGB, XGB, LightGBM) aprovechan matrices anchas; RF aguanta sin problema con `max_features='sqrt'`. Cambio de una línea en `TsfelConfig`.
+7. **Tabla de palancas para budget 1-2h con prioridad en calidad y reproducibilidad:**
 
 | Param | Actual | Sugerido (1-2h) |
 |---|---|---|
@@ -274,14 +281,12 @@ Por orden de impacto, no se implementan en este refactor:
 
 Tiempo estimado con palancas aplicadas: 87-128 min ≈ 1.5-2.1h.
 
-7. **Reproducibilidad estricta:**
+8. **Reproducibilidad estricta:**
    - `LGBMRegressor(deterministic=True, force_col_wise=True)`.
    - `np.random.seed` y `random.seed` al inicio de `ejecutar_entrenamiento`.
    - Campo `reproducibility_info` en `train_test_laps.json` con `git_sha` + versiones.
 
-8. **Reporte de cobertura empírica del sampling** — script post-sampling que cuente cuántos GPs únicos, pilotos únicos, años únicos hay en `sampled_train_laps`. Si la cobertura cae, evaluar estratificación `Year × GP`.
-
-9. **Tests unitarios aislados** — el refactor habilita tests baratos en `tests/train/` para `preprocessing`, `models`, `data_loading`. Recomendable pero no obligatorio.
+9. **Reporte de cobertura empírica del sampling** — script post-sampling que cuente cuántos GPs únicos, pilotos únicos, años únicos hay en `sampled_train_laps`. Si la cobertura cae, evaluar estratificación `Year × GP`.
 
 ---
 
