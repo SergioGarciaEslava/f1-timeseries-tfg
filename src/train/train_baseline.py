@@ -50,7 +50,7 @@ TRAIN_MAX_ROWS = config.train.train_max_rows
 TEST_MAX_ROWS = config.train.test_max_rows
 RANDOM_FOREST_MAX_SAMPLES = config.train.random_forest_max_samples
 TRAIN_YEARS = getattr(config, "TRAIN_YEARS", None)
-TRAIN_TSFEL_MAX_FEATURES = config.tsfel.tsfel_max_features
+TRAIN_TSFEL_MAX_FEATURES = config.tsfel.max_features
 CV_MAX_ROWS = config.train.cv_max_rows
 
 

@@ -1,4 +1,4 @@
-"""Configuracion simple del proyecto.
+"""Configuracion del proyecto.
 
 Edita este fichero para controlar que datos se cargan y que fases se ejecutan.
 """
@@ -6,6 +6,8 @@ Edita este fichero para controlar que datos se cargan y que fases se ejecutan.
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional
+
+FLOW_VERSION = "1.0.0"
 
 
 @dataclass
@@ -29,25 +31,14 @@ class PathConfig:
 
 @dataclass
 class PipelineConfig:
-
     run_extract_phase: bool = False
     run_build_base_phase: bool = False
-    run_tsfel_selection_phase: bool = False
+    run_tsfel_selection_phase: bool = True
     run_build_final_phase: bool = False
-    run_train_phase: bool = True
-    run_evaluation_phase: bool = True
+    run_train_phase: bool = False
+    run_evaluation_phase: bool = False
     run_inspect_anomaly_phase: bool = False
 
-
-# -----------------------------------------------------------------------------
-# Configuracion de extraccion con FastF1
-# -----------------------------------------------------------------------------
-YEARS = [2021, 2022, 2023, 2024, 2025]
-
-# Cambio manual de modo, sin CLI:
-# - "PRUEBA": pocos GP por ano y muestra pequena de vueltas
-# - "COMPLETO": todos los GP y pilotos configurados con todas las vueltas
-RUN_MODE = "COMPLETO"
 
 # Manten esta lista manual y editable. Los nombres de carrera se pasan tal cual a FastF1.
 FULL_GPS_BY_YEAR = {
@@ -306,48 +297,52 @@ FULL_DRIVERS_BY_YEAR = {
     ],
 }
 
-SESSION_TYPE = "R"
 
-# Configuracion de extraccion activa segun RUN_MODE.
-if RUN_MODE == "PRUEBA":
-    GPS_BY_YEAR = TEST_GPS_BY_YEAR
-    DRIVERS_BY_YEAR = FULL_DRIVERS_BY_YEAR
-    USE_SMALL_SAMPLE = True
-    MAX_LAPS_PER_DRIVER = 6
-elif RUN_MODE == "COMPLETO":
-    GPS_BY_YEAR = FULL_GPS_BY_YEAR
-    DRIVERS_BY_YEAR = FULL_DRIVERS_BY_YEAR
-    USE_SMALL_SAMPLE = False
-    MAX_LAPS_PER_DRIVER = None
-else:
-    raise ValueError("RUN_MODE must be 'PRUEBA' or 'COMPLETO'.")
+@dataclass
+class ExtractConfig:
+    run_mode: str = "COMPLETO"
+    session_type: str = "R"
+    clean_track_status: str = "1"
+    years: list = field(default_factory=lambda: [2021, 2022, 2023, 2024, 2025])
+    gps_by_year: dict = field(default_factory=lambda: FULL_GPS_BY_YEAR)
+    drivers_by_year: dict = field(default_factory=lambda: FULL_DRIVERS_BY_YEAR)
+    use_small_sample: bool = False
+    max_laps_per_driver: Optional[int] = None
 
-# Conserva solo vueltas con TrackStatus == "1", sin pit in/out y marcadas como precisas.
-CLEAN_TRACK_STATUS = "1"
+    def __post_init__(self):
+        if self.run_mode == "PRUEBA":
+            self.gps_by_year = TEST_GPS_BY_YEAR
+            self.use_small_sample = True
+            self.max_laps_per_driver = 6
+        elif self.run_mode != "COMPLETO":
+            raise ValueError("run_mode must be 'PRUEBA' or 'COMPLETO'.")
 
-# -----------------------------------------------------------------------------
-# Configuracion de series temporales
-# -----------------------------------------------------------------------------
-SAMPLE_RATE_HZ = 1
-TARGET_SECONDS = 1
-ROLLING_WINDOW_SECONDS = 5
 
-TSFEL_WINDOW_SECONDS = 5
-TSFEL_STEP = 1
-TSFEL_INPUT_COLUMNS = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"]
-
-# -----------------------------------------------------------------------------
-# Configuracion de seleccion de variables TSFEL
-# -----------------------------------------------------------------------------
+@dataclass
+class SignalConfig:
+    sample_rate_hz: int = 1
+    target_seconds: int = 1
+    rolling_window_seconds: int = 5
 
 
 @dataclass
 class TsfelConfig:
-    tsfel_selection_max_laps: int = 100
-    tsfel_max_nan_ratio: float = 0.20
-    tsfel_correlation_threshold: float = 0.90
-    tsfel_max_features: int = 35
-    tsfel_min_mutual_info: float = 0.0005
+    window_seconds: int = 5
+    step: int = 1
+    input_columns: list = field(
+        default_factory=lambda: [
+            "Speed",
+            "Throttle",
+            "RPM",
+            "Acceleration",
+            "AngleChange",
+        ]
+    )
+    selection_max_laps: int = 40
+    max_nan_ratio: float = 0.20
+    correlation_threshold: float = 0.90
+    max_features: int = 30
+    min_mutual_info: float = 0.0005
 
 
 @dataclass
@@ -416,6 +411,8 @@ class AnomalyConfig:
 
 paths = PathConfig()
 pipeline = PipelineConfig()
+extract = ExtractConfig()
+signal = SignalConfig()
 train = TrainConfig()
 tsfel = TsfelConfig()
 optuna = OptunaConfig()

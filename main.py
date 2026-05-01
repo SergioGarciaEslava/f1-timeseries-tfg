@@ -6,22 +6,22 @@ from src import config
 def run_pipeline() -> None:
     """Ejecuta las fases activadas en orden."""
     if config.pipeline.run_extract_phase:
-        from src.data.extract_data import ejecutar_extraccion
+        from src.data.extraction import ejecutar_extraccion
 
         ejecutar_extraccion()
 
     if config.pipeline.run_build_base_phase:
-        from src.data.build_dataset import construir_dataset_base
+        from src.data.build_base_dataset import construir_dataset_base
 
         construir_dataset_base()
 
     if config.pipeline.run_tsfel_selection_phase:
-        from src.data.feature_selection_tsfel import ejecutar_seleccion_tsfel
+        from src.data.feature_selection import ejecutar_seleccion_tsfel
 
         ejecutar_seleccion_tsfel()
 
     if config.pipeline.run_build_final_phase:
-        from src.data.build_dataset import construir_dataset_final
+        from src.data.build_final_dataset import construir_dataset_final
 
         construir_dataset_final()
 

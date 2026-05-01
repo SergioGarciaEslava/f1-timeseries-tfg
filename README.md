@@ -32,6 +32,7 @@ Construir un pipeline reproducible que:
   - limpieza de columnas problemáticas,
   - mutual information para ordenar candidatas por relevancia con el target,
   - correlación como guardia de redundancia dentro del bucle greedy.
+- La alineación entre TSFEL y target se hace por posición temporal dentro de la vuelta tras ordenar por `SampleInLap`, no por etiquetas heredadas del índice pandas.
 - Split train/test por **vuelta completa (`LapUID`)**, no por filas.
 - Modelos baseline mínimos:
   - Linear Regression,
@@ -49,10 +50,15 @@ f1-timeseries-tfg/
 │   ├── config.py
 │   ├── utils.py
 │   ├── data/
-│   │   ├── extract_data.py
-│   │   ├── build_dataset.py
-│   │   ├── feature_selection_tsfel.py
-│   │   └── data_pipeline.py
+│   │   ├── extraction.py
+│   │   ├── build_base.py
+│   │   ├── feature_selection.py
+│   │   ├── build_final.py
+│   │   ├── features.py
+│   │   ├── cleaning.py
+│   │   ├── laps.py
+│   │   ├── parquet_io.py
+│   │   └── _summary.py
 │   └── train/
 │       ├── train_baseline.py
 │       ├── optimize_hyperparams.py
@@ -75,9 +81,9 @@ f1-timeseries-tfg/
 
 ```mermaid
 flowchart TD
-    A[Phase 1: src/data/extract_data.py] --> B[Phase 2: src/data/build_dataset.py base]
-    B --> C[Phase 3: src/data/feature_selection_tsfel.py]
-    C --> D[Phase 4: src/data/build_dataset.py final]
+    A[Phase 1: src/data/extraction.py] --> B[Phase 2: src/data/build_base.py]
+    B --> C[Phase 3: src/data/feature_selection.py]
+    C --> D[Phase 4: src/data/build_final.py]
     D --> E[Phase 5: src/train/train_baseline.py]
     E --> E1[GroupKFold CV]
     E1 --> E2[Optuna]
@@ -91,25 +97,25 @@ flowchart TD
 
 ## Módulos principales
 
-- `src/data/extract_data.py`
-  - Carga sesiones FastF1.
-  - Filtra vueltas limpias.
-  - Extrae telemetría a 1 Hz.
-  - Guarda parquet en `data/raw/`.
+### Estructura de `src/data/`
 
-- `src/data/build_dataset.py`
-  - Construye `data/interim/base_dataset.parquet`.
-  - Construye `data/processed/final_dataset.parquet`.
-  - Añade target, features físicas, rolling features y TSFEL.
-  - Mantiene escritura incremental con fichero temporal para evitar parquets corruptos.
+| Fichero | Responsabilidad |
+|---|---|
+| `extraction.py` | Fase 1. Carga sesiones FastF1, resamplea telemetría a 1 Hz y persiste raw parquet por piloto. |
+| `laps.py` | Reglas a nivel de vuelta (`es_vuelta_limpia`). |
+| `cleaning.py` | Normalización de tipos/valores faltantes y merge meteorológico. |
+| `features.py` | Target (`y_delta_d_1s`), variables físicas, rolling y extracción TSFEL. |
+| `build_base.py` | Fase 2. Construye el dataset base (target + físicas + rolling) por bloques. |
+| `feature_selection.py` | Fase 3. Selecciona variables TSFEL con mutual information + filtro de correlación. |
+| `build_final.py` | Fase 4. Aplica TSFEL al dataset base y persiste el dataset final. |
+| `parquet_io.py` | Escritura/lectura incremental de parquet por bloques de vuelta. |
+| `_summary.py` | Helper para escribir JSONs de resumen con `meta` (`flow_version`, timestamp y snapshot de config). |
 
-- `src/data/feature_selection_tsfel.py`
-  - Toma una muestra controlada de vueltas.
-  - Extrae TSFEL estadístico vuelta a vuelta.
-  - Limpia columnas constantes o con demasiados NaN.
-  - Calcula mutual information con el target para ordenar candidatas.
-  - Selecciona de forma greedy: añade una feature solo si no supera el umbral de correlación con ninguna ya elegida.
-  - Guarda ranking, resumen y selección final de features.
+### `flow_version`
+
+`FLOW_VERSION = "1.0.0"` vive en `src/config.py`. Se incluye en los JSONs de resumen para que cada artefacto sea trazable a una versión metodológica concreta.
+
+Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventanas, criterios de limpieza o política de selección de features.
 
 - `src/train/train_baseline.py`
   - Divide train/test por `LapUID`.
@@ -178,6 +184,29 @@ pipeline.run_inspect_anomaly_phase
 ```
 
 Ya no existe una fase global separada para Optuna ni para detección de anomalías. Ambas son subfases de entrenamiento.
+
+### Extracción y señales
+
+`ExtractConfig` controla el alcance de FastF1:
+
+```python
+extract.run_mode
+extract.session_type
+extract.clean_track_status
+extract.years
+extract.gps_by_year
+extract.drivers_by_year
+extract.use_small_sample
+extract.max_laps_per_driver
+```
+
+`SignalConfig` controla la frecuencia y ventanas temporales:
+
+```python
+signal.sample_rate_hz
+signal.target_seconds
+signal.rolling_window_seconds
+```
 
 ### Entrenamiento
 
@@ -341,10 +370,10 @@ train.run_anomaly_detection = False
 
 ## Modo PRUEBA y modo COMPLETO
 
-En `src/config.py`, `RUN_MODE` controla el alcance de extracción:
+En `src/config.py`, `extract.run_mode` controla el alcance de extracción:
 
-- `RUN_MODE = "PRUEBA"` usa pocos GPs por año y limita vueltas por piloto.
-- `RUN_MODE = "COMPLETO"` usa todos los GPs y pilotos configurados.
+- `extract.run_mode = "PRUEBA"` usa pocos GPs por año y limita vueltas por piloto.
+- `extract.run_mode = "COMPLETO"` usa todos los GPs y pilotos configurados.
 
 Este modo afecta a extracción y construcción de datasets. No reconstruye artefactos ya existentes por sí solo.
 
@@ -441,7 +470,7 @@ La salida ayuda a explicar dónde aparece el residual alto:
 
 ## Problemas de memoria resueltos
 
-- `build_dataset.py` escribe datasets grandes de forma incremental.
+- `build_base.py` y `build_final.py` escriben datasets grandes de forma incremental.
 - La fase final usa fichero temporal y promoción al terminar para no dejar parquets corruptos.
 - TSFEL se calcula por vuelta y puede usar solo features seleccionadas cuando existe `selected_tsfel_features.json`.
 - El entrenamiento no carga el dataset final completo.
