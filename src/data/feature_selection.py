@@ -22,6 +22,14 @@ SELECTED_FEATURES_FILE = (
 SUMMARY_FILE = config.paths.feature_selection_dir / "feature_selection_summary.json"
 
 
+def seleccionar_laps_muestra(lap_ids: pd.Series, max_laps: int) -> pd.Series:
+    """Selecciona LapUID reproducibles para limitar la muestra TSFEL."""
+    unique_laps = lap_ids.drop_duplicates()
+    if len(unique_laps) <= max_laps:
+        return unique_laps
+    return unique_laps.sample(max_laps, random_state=config.train.random_state)
+
+
 def muestrear_vueltas(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
     """Toma una muestra aleatoria controlada de vueltas para limitar el uso de RAM.
 
@@ -32,13 +40,7 @@ def muestrear_vueltas(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    lap_ids = base_data["LapUID"].drop_duplicates()
-
-    if len(lap_ids) <= max_laps:
-        selected_laps = lap_ids
-    else:
-        selected_laps = lap_ids.sample(max_laps, random_state=config.train.random_state)
-
+    selected_laps = seleccionar_laps_muestra(base_data["LapUID"], max_laps)
     return base_data[base_data["LapUID"].isin(selected_laps)].copy()
 
 
@@ -220,10 +222,25 @@ def ejecutar_seleccion_tsfel() -> None:
         print(f"Base dataset not found: {BASE_DATASET_FILE}")
         return
 
-    base_data = pd.read_parquet(BASE_DATASET_FILE)
-    sample_data = muestrear_vueltas(
-        base_data,
-        config.tsfel.selection_max_laps,
+    lap_ids = pd.read_parquet(BASE_DATASET_FILE, columns=["LapUID"])["LapUID"]
+    selected_laps = seleccionar_laps_muestra(
+        lap_ids,
+        max_laps=config.tsfel.selection_max_laps,
+    )
+    required_columns = list(
+        dict.fromkeys(
+            [
+                "LapUID",
+                "SampleInLap",
+                config.train.target_column,
+                *config.tsfel.input_columns,
+            ]
+        )
+    )
+    sample_data = pd.read_parquet(
+        BASE_DATASET_FILE,
+        columns=required_columns,
+        filters=[("LapUID", "in", selected_laps.tolist())],
     )
 
     print(f"Sample rows: {len(sample_data):,}")

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pyarrow.parquet as pq
 import tsfel
 
 from src.config import config
@@ -120,13 +121,11 @@ def construir_dataset_final() -> Path | None:
     print(f"Filas: {writer.rows_written:,} | Columnas: {column_count}")
     final_columns: list[str] = []
     if FINAL_DATASET_FILE.exists():
-        sample = pd.read_parquet(FINAL_DATASET_FILE).head(1)
-        final_columns = sample.columns.tolist()
+        final_columns = pq.ParquetFile(FINAL_DATASET_FILE).schema.names
 
     base_columns: list[str] = []
     if BASE_DATASET_FILE.exists():
-        base_sample = pd.read_parquet(BASE_DATASET_FILE).head(1)
-        base_columns = base_sample.columns.tolist()
+        base_columns = pq.ParquetFile(BASE_DATASET_FILE).schema.names
 
     n_tsfel_columns = max(0, len(final_columns) - len(base_columns))
     summary_path = config.paths.artifacts_dir / "final_dataset_summary.json"

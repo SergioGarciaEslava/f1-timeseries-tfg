@@ -255,7 +255,7 @@ def extraer_variables_tsfel_por_vuelta(
             window_size=window_size,
             step=step_size,
             overlap=overlap,
-            n_jobs=None,
+            n_jobs=1,
             verbose=0,
         )
 

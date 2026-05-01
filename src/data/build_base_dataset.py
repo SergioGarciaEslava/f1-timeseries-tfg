@@ -6,6 +6,7 @@ import gc
 from pathlib import Path
 
 import pandas as pd
+import pyarrow.parquet as pq
 
 from src.config import config
 from src.data._summary import escribir_resumen
@@ -119,8 +120,7 @@ def construir_dataset_base() -> Path | None:
     print(f"Filas: {writer.rows_written:,} | Vueltas: {total_processed_laps:,}")
     columns_seen: list[str] = []
     if BASE_DATASET_FILE.exists():
-        sample = pd.read_parquet(BASE_DATASET_FILE).head(1)
-        columns_seen = sample.columns.tolist()
+        columns_seen = pq.ParquetFile(BASE_DATASET_FILE).schema.names
 
     summary_path = config.paths.artifacts_dir / "base_dataset_summary.json"
     escribir_resumen(
