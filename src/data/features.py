@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import tsfel
 
-from src import config
+from src.config import config
 
 
 def anadir_columna_objetivo(

@@ -6,7 +6,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from src import config
+from src.config import config
 from src.utils import imprimir_fase
 
 METRICS_CSV_FILE = config.paths.evaluation_dir / "model_results.csv"

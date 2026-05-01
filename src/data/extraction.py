@@ -5,7 +5,7 @@ from __future__ import annotations
 import fastf1
 import pandas as pd
 
-from src import config
+from src.config import config
 from src.data._summary import escribir_resumen
 from src.data.cleaning import unir_meteorologia_en_vuelta
 from src.data.laps import es_vuelta_limpia

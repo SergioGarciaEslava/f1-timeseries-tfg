@@ -12,7 +12,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src import config
+from src.config import config
 from src.train.train_baseline import (
     CATEGORICAL_COLUMNS,
     _normalizar_tabla,

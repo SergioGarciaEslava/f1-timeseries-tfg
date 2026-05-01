@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from src import config
+from src.config import config
 
 
 def construir_meta(phase: str, scopes: list[str]) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 """Punto de entrada del pipeline."""
 
-from src import config
+from src.config import config
 
 
 def run_pipeline() -> None:

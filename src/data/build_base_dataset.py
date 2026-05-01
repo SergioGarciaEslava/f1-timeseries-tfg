@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src import config
+from src.config import config
 from src.data._summary import escribir_resumen
 from src.data.cleaning import normalizar_tipos_y_valores_faltantes
 from src.data.features import (

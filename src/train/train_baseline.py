@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 from xgboost import XGBRegressor
 
-from src import config
+from src.config import config
 from src.utils import asegurar_directorios, imprimir_fase
 
 FINAL_DATASET_FILE = config.paths.processed_data_dir / "final_dataset.parquet"

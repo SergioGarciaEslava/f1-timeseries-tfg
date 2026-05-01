@@ -9,7 +9,7 @@ import pandas as pd
 import tsfel
 from sklearn.feature_selection import mutual_info_regression
 
-from src import config
+from src.config import config
 from src.data._summary import escribir_resumen
 from src.data.features import extraer_variables_tsfel_por_vuelta
 from src.utils import imprimir_fase
