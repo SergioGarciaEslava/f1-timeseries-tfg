@@ -1,0 +1,251 @@
+"""Explicabilidad del modelo usando SHAP."""
+
+import datetime
+import json
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+import shap
+
+from src.config import config
+from src.train.data_loading import (
+    FINAL_DATASET_FILE,
+    cargar_metadatos_division,
+    cargar_tabla_division,
+    dividir_por_vuelta,
+    muestrear_vueltas_por_ano,
+    obtener_columnas_entrenamiento,
+)
+from src.train.preprocessing import reconstruir_matriz_features
+from src.utils import asegurar_directorios, imprimir_fase
+
+METADATA_FILE = config.paths.models_dir / "model_metadata.json"
+CONTRACT_FILE = config.paths.models_dir / "feature_columns.json"
+ANOMALIES_FILE = config.paths.anomaly_dir / "top_anomalous_samples.parquet"
+SHAP_LOCAL_FILE = config.paths.artifacts_dir / "explainability" / "shap_local.parquet"
+SHAP_GLOBAL_FILE = config.paths.artifacts_dir / "explainability" / "shap_global.parquet"
+SHAP_SUMMARY_FILE = config.paths.artifacts_dir / "explainability" / "shap_summary.json"
+
+
+def _verificar_prerrequisitos() -> tuple[dict, dict, pd.DataFrame] | None:
+    """Verifica que existan el contrato, los metadatos y las anomalias antes de correr SHAP."""
+    missing = []
+    if not METADATA_FILE.exists():
+        missing.append("model_metadata.json")
+    if not CONTRACT_FILE.exists():
+        missing.append("feature_columns.json")
+    if not ANOMALIES_FILE.exists():
+        missing.append("top_anomalous_samples.parquet")
+    if not FINAL_DATASET_FILE.exists():
+        missing.append("final_dataset.parquet")
+
+    if missing:
+        print(f"Faltan prerrequisitos para explicabilidad: {', '.join(missing)}")
+        return None
+
+    with open(METADATA_FILE, "r") as f:
+        metadata = json.load(f)
+
+    with open(CONTRACT_FILE, "r") as f:
+        contrato = json.load(f)
+
+    anomalias = pd.read_parquet(ANOMALIES_FILE)
+
+    return metadata, contrato, anomalias
+
+
+def _obtener_background_train(contrato: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Muestrea un conjunto aleatorio de train para SHAP global y background."""
+    # Como la extraccion de vueltas completas es pesada, y SHAP solo requiere filas independientes
+    # para el valor base/global, reutilizamos la infraestructura de division por vueltas, 
+    # pero limitamos a muy pocas vueltas para no freir la RAM.
+    train_laps, _ = dividir_por_vuelta()
+    train_meta = cargar_metadatos_division(train_laps)
+    
+    # Tomamos unas cuantas vueltas para asegurarnos de tener la cantidad deseada de muestras.
+    # El calculo global es `global_sample_size` (ej 1000). Necesitamos asegurar unas cuantas vueltas para llenarlo.
+    filas_objetivo = max(config.explainability.global_sample_size, config.explainability.background_samples) * 2
+    laps_sample, _ = muestrear_vueltas_por_ano(train_meta, filas_objetivo, "shap")
+    
+    # Cargamos las columnas crudas necesarias
+    cols_necesarias = list(set(contrato["training_columns"] + ["LapUID", "SampleInLap", "Year", "GP", "Driver", "LapNumber"]))
+    raw_train = cargar_tabla_division(laps_sample, cols_necesarias)
+    
+    # Nos quedamos con una submuestra aleatoria exacta para no calcular SHAP sobre todas las filas cargadas
+    sample_size = min(len(raw_train), config.explainability.global_sample_size)
+    if sample_size == 0:
+         return pd.DataFrame(), pd.DataFrame()
+         
+    raw_train_sample = raw_train.sample(n=sample_size, random_state=config.explainability.random_state)
+    
+    return raw_train, raw_train_sample
+
+
+def ejecutar_explicabilidad() -> None:
+    """Fase 7: Calcula SHAP local para top anomalias y SHAP global para el modelo."""
+    imprimir_fase("PHASE 7 - EXPLAINABILITY (SHAP)")
+
+    prerrequisitos = _verificar_prerrequisitos()
+    if prerrequisitos is None:
+        return
+
+    metadata, contrato, anomalias = prerrequisitos
+    
+    asegurar_directorios([config.paths.artifacts_dir / "explainability"])
+
+    best_model_name = metadata["best_model_name"]
+    model_path = config.paths.models_dir / f"{best_model_name}.joblib"
+    scaler_path = config.paths.project_root / metadata["scaler_file"]
+
+    if not model_path.exists() or not scaler_path.exists():
+        print("Archivos del modelo o scaler no encontrados.")
+        return
+
+    print(f"Cargando modelo {best_model_name} y scaler...")
+    modelo = joblib.load(model_path)
+    scaler = joblib.load(scaler_path)
+
+    print("Cargando muestra global de entrenamiento...")
+    raw_train, raw_train_sample = _obtener_background_train(contrato)
+    
+    if raw_train_sample.empty:
+        print("No se encontraron datos de entrenamiento para background SHAP.")
+        return
+        
+    print(f"Reconstruyendo matriz global ({len(raw_train_sample)} filas)...")
+    X_global_reconstruido = reconstruir_matriz_features(raw_train_sample, contrato)
+    X_global_escalado = scaler.transform(X_global_reconstruido)
+    
+    print("Iniciando TreeExplainer...")
+    # TreeExplainer para RandomForest y XGBoost
+    explainer = shap.TreeExplainer(modelo)
+    
+    print("Calculando SHAP Global...")
+    shap_values_global = explainer(X_global_escalado)
+    matriz_shap_global = shap_values_global.values
+    
+    # Generar DataFrame Global
+    nombres_features = contrato["encoded_feature_order"]
+    mean_abs_shap = np.mean(np.abs(matriz_shap_global), axis=0)
+    mean_shap = np.mean(matriz_shap_global, axis=0)
+    
+    df_global = pd.DataFrame({
+        "feature": nombres_features,
+        "mean_abs_shap": mean_abs_shap,
+        "mean_shap": mean_shap,
+    })
+    df_global["model"] = best_model_name
+    df_global["sample_size"] = len(raw_train_sample)
+    df_global = df_global.sort_values("mean_abs_shap", ascending=False)
+    df_global["rank"] = range(1, len(df_global) + 1)
+    
+    df_global.to_parquet(SHAP_GLOBAL_FILE, index=False)
+    print(f"SHAP Global guardado en {SHAP_GLOBAL_FILE.name}")
+    
+    print("Calculando SHAP Local para anomalias...")
+    # Seleccionamos las top N anomalias
+    top_samples = anomalias.head(config.explainability.top_samples)
+    
+    # Cargamos el dataset crudo y hacemos merge para recuperar las features de esas muestras especificas
+    print(f"Recuperando filas crudas para las {len(top_samples)} anomalias...")
+    # Para ser eficientes con memoria, filtramos al cargar el parquet usando pyarrow
+    # obteniendo los LapUID que nos interesan
+    laps_objetivo = top_samples["LapUID"].unique().tolist()
+    raw_dataset = pd.read_parquet(
+        FINAL_DATASET_FILE,
+        filters=[("LapUID", "in", laps_objetivo)]
+    )
+    
+    # Hacemos join exacto por muestra
+    raw_anomalias = pd.merge(
+        top_samples[["LapUID", "SampleInLap"]],
+        raw_dataset,
+        on=["LapUID", "SampleInLap"],
+        how="inner"
+    )
+    
+    print(f"Reconstruyendo matriz local ({len(raw_anomalias)} filas)...")
+    X_local_reconstruido = reconstruir_matriz_features(raw_anomalias, contrato)
+    X_local_escalado = scaler.transform(X_local_reconstruido)
+    
+    print("Calculando SHAP Local...")
+    shap_values_local = explainer(X_local_escalado)
+    matriz_shap_local = shap_values_local.values
+    
+    # Generar DataFrame Local en formato largo (long format)
+    resultados_locales = []
+    
+    for i in range(len(raw_anomalias)):
+        lap_uid = raw_anomalias.iloc[i]["LapUID"]
+        sample_in_lap = raw_anomalias.iloc[i]["SampleInLap"]
+        
+        # Opcional: extraer año, gp, piloto, lap si estan en las anomalias top
+        row_year = top_samples.iloc[i].get("Year", np.nan)
+        row_gp = top_samples.iloc[i].get("GP", "")
+        row_driver = top_samples.iloc[i].get("Driver", "")
+        row_lap = top_samples.iloc[i].get("LapNumber", np.nan)
+        
+        for j, nombre_feature in enumerate(nombres_features):
+            shap_val = matriz_shap_local[i, j]
+            
+            # Recuperamos el valor pre-scaler de la matriz reconstruida OHE para features numericas continuas
+            # Si era numerica continua, el valor real pre-scaler estara en X_local_reconstruido
+            # Si es categorica OHE, sera 0 o 1 en X_local_reconstruido. 
+            # NOTA: no podemos reconstruir facilmente el pre-OHE (ej. "GP=Bahrain" = "Bahrain") de vuelta
+            # desde la matriz OHE para cada columna, asi que dejamos el OHE (ej. "GP_Bahrain" = 1)
+            raw_val = X_local_reconstruido.iloc[i, j]
+            feat_val = X_local_escalado[i, j]
+            
+            resultados_locales.append({
+                "LapUID": lap_uid,
+                "Year": row_year,
+                "GP": row_gp,
+                "Driver": row_driver,
+                "LapNumber": row_lap,
+                "SampleInLap": sample_in_lap,
+                "feature": nombre_feature,
+                "feature_value": float(feat_val),
+                "raw_feature_value": float(raw_val),
+                "shap_value": float(shap_val),
+                "abs_shap_value": abs(float(shap_val)),
+                "model": best_model_name
+            })
+            
+    df_shap_local = pd.DataFrame(resultados_locales)
+    
+    # Filtramos para quedarnos solo con el top N por muestra
+    df_shap_local = df_shap_local.sort_values(["LapUID", "SampleInLap", "abs_shap_value"], ascending=[True, True, False])
+    
+    # Nos quedamos con las N primeras de cada grupo (muestra)
+    df_shap_local_top = df_shap_local.groupby(["LapUID", "SampleInLap"]).head(config.explainability.max_features_per_sample).copy()
+    
+    # Asignamos rango (1, 2, 3...) local
+    df_shap_local_top["rank"] = df_shap_local_top.groupby(["LapUID", "SampleInLap"]).cumcount() + 1
+    
+    df_shap_local_top.to_parquet(SHAP_LOCAL_FILE, index=False)
+    print(f"SHAP Local guardado en {SHAP_LOCAL_FILE.name}")
+    
+    # Resumen JSON
+    summary = {
+      "status": "ok",
+      "model_name": best_model_name,
+      "explainer": "TreeExplainer",
+      "samples_explained": len(raw_anomalias),
+      "max_features_per_sample": config.explainability.max_features_per_sample,
+      "background_samples": config.explainability.background_samples, # No lo usa TreeExplainer activamente, pero se anota
+      "global_sample_size": len(raw_train_sample),
+      "selection_source": "top_anomalous_samples",
+      "created_at": datetime.datetime.now().isoformat(),
+      "notes": "SHAP computed only for top anomaly samples and a global train sample, not for the full dataset."
+    }
+    
+    with open(SHAP_SUMMARY_FILE, "w") as f:
+        json.dump(summary, f, indent=2)
+        
+    print(f"Fase 7 finalizada. Metadatos en {SHAP_SUMMARY_FILE.name}")
+
+
+if __name__ == "__main__":
+    ejecutar_explicabilidad()

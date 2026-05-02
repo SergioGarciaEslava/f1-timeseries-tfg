@@ -100,6 +100,14 @@ def construir_matriz_tsfel(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.
     return features, target
 
 
+def _resumen_por_signal(feature_names: list[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for name in feature_names:
+        signal = name.split("_", 1)[0]
+        counts[signal] = counts.get(signal, 0) + 1
+    return counts
+
+
 def limpiar_matriz_variables(features: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """Elimina columnas con demasiados NaN o constantes y rellena los NaN restantes.
 
@@ -109,10 +117,11 @@ def limpiar_matriz_variables(features: pd.DataFrame) -> tuple[pd.DataFrame, dict
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    initial_columns = len(features.columns)
-    print(f"TSFEL columnas iniciales: {initial_columns}")
+    initial_columns = list(features.columns)
+    print(f"TSFEL columnas iniciales: {len(initial_columns)}")
 
     nan_ratio = features.isna().mean()
+    dropped_by_nan = nan_ratio[nan_ratio > config.tsfel.max_nan_ratio].index.tolist()
     keep_nan = nan_ratio[nan_ratio <= config.tsfel.max_nan_ratio].index
     features = features[keep_nan]
     print(
@@ -121,6 +130,7 @@ def limpiar_matriz_variables(features: pd.DataFrame) -> tuple[pd.DataFrame, dict
     )
 
     nunique = features.nunique(dropna=False)
+    dropped_by_constant = nunique[nunique <= 1].index.tolist()
     keep_non_constant = nunique[nunique > 1].index
     features = features[keep_non_constant]
     print(f"Tras filtro constantes: {len(features.columns)}")
@@ -130,9 +140,13 @@ def limpiar_matriz_variables(features: pd.DataFrame) -> tuple[pd.DataFrame, dict
     features = features.fillna(0)
 
     summary = {
-        "initial_tsfel_columns": initial_columns,
+        "initial_tsfel_columns": len(initial_columns),
         "after_nan_filter": len(keep_nan),
         "after_constant_filter": len(features.columns),
+        "dropped_by_nan_count": len(dropped_by_nan),
+        "dropped_by_constant_count": len(dropped_by_constant),
+        "dropped_by_constant_per_signal": _resumen_por_signal(dropped_by_constant),
+        "initial_per_signal": _resumen_por_signal(initial_columns),
     }
     return features, summary
 
@@ -144,14 +158,14 @@ def seleccionar_por_mi_y_correlacion(
     corr_threshold: float,
     min_mi: float = 0.0,
     candidate_multiplier: int = 5,
-) -> tuple[pd.DataFrame, list[str]]:
+) -> tuple[pd.DataFrame, list[str], dict]:
     """Selecciona features TSFEL con greedy guiado por MI.
 
     Calcula MI para todas las features limpias. Después limita las candidatas
     a las mejores por MI antes de calcular correlación, para reducir RAM.
     """
     if features.empty:
-        return pd.DataFrame(columns=["feature", "mutual_information"]), []
+        return pd.DataFrame(columns=["feature", "mutual_information"]), [], {}
 
     print(f"Features entering MI: {features.shape}")
 
@@ -168,11 +182,12 @@ def seleccionar_por_mi_y_correlacion(
         }
     ).sort_values("mutual_information", ascending=False, ignore_index=True)
 
-    candidates = ranking[ranking["mutual_information"] >= min_mi]["feature"].tolist()
+    candidates_after_min_mi = ranking[ranking["mutual_information"] >= min_mi][
+        "feature"
+    ].tolist()
+    dropped_by_min_mi = len(ranking) - len(candidates_after_min_mi)
 
-    if not candidates:
-        candidates = ranking["feature"].tolist()
-
+    candidates = candidates_after_min_mi or ranking["feature"].tolist()
     max_candidates_for_corr = max_features * candidate_multiplier
     candidates = candidates[:max_candidates_for_corr]
 
@@ -181,6 +196,7 @@ def seleccionar_por_mi_y_correlacion(
     corr_matrix = features[candidates].corr().abs()
 
     selected: list[str] = []
+    dropped_by_corr: list[dict] = []
 
     for feature in candidates:
         if len(selected) >= max_features:
@@ -190,12 +206,27 @@ def seleccionar_por_mi_y_correlacion(
             selected.append(feature)
             continue
 
-        max_corr_with_selected = corr_matrix.loc[feature, selected].max()
+        corrs = corr_matrix.loc[feature, selected]
+        max_corr_with_selected = float(corrs.max())
 
         if max_corr_with_selected < corr_threshold:
             selected.append(feature)
+        else:
+            dropped_by_corr.append(
+                {
+                    "feature": feature,
+                    "max_corr": max_corr_with_selected,
+                    "vs": str(corrs.idxmax()),
+                }
+            )
 
-    return ranking, selected
+    diagnostics = {
+        "dropped_by_min_mi_count": int(dropped_by_min_mi),
+        "dropped_by_corr_count": len(dropped_by_corr),
+        "dropped_by_corr_examples": dropped_by_corr[:10],
+    }
+
+    return ranking, selected, diagnostics
 
 
 def ejecutar_seleccion_tsfel() -> None:
@@ -258,7 +289,7 @@ def ejecutar_seleccion_tsfel() -> None:
         print("No TSFEL features left after NaN/constant filtering.")
         return
 
-    ranking, selected = seleccionar_por_mi_y_correlacion(
+    ranking, selected, selection_diagnostics = seleccionar_por_mi_y_correlacion(
         tsfel_features,
         target,
         max_features=config.tsfel.max_features,
@@ -274,12 +305,44 @@ def ejecutar_seleccion_tsfel() -> None:
     candidates_count = int(
         len(ranking[ranking["mutual_information"] >= config.tsfel.min_mutual_info])
     )
+
+    mi_values = ranking["mutual_information"]
+    mi_distribution = {
+        "min": float(mi_values.min()),
+        "p25": float(mi_values.quantile(0.25)),
+        "p50": float(mi_values.quantile(0.50)),
+        "p75": float(mi_values.quantile(0.75)),
+        "max": float(mi_values.max()),
+    }
+
+    if selected:
+        selected_corr = tsfel_features[selected].corr().abs()
+        upper_mask = np.triu(np.ones(selected_corr.shape, dtype=bool), k=1)
+        upper = selected_corr.where(upper_mask).stack()
+        pairs_above = {
+            "0.70": int((upper > 0.70).sum()),
+            "0.80": int((upper > 0.80).sum()),
+            "0.90": int((upper > 0.90).sum()),
+        }
+        max_pair = upper.idxmax() if not upper.empty else None
+        max_corr_among_selected = float(upper.max()) if not upper.empty else None
+    else:
+        pairs_above = {"0.70": 0, "0.80": 0, "0.90": 0}
+        max_pair = None
+        max_corr_among_selected = None
+
     body = {
         "sample_rows": int(len(sample_data)),
         "sample_laps": int(sample_data["LapUID"].nunique()),
         "clean_summary": clean_summary,
         "candidates_after_min_mi": candidates_count,
+        "mi_distribution": mi_distribution,
+        "selection_diagnostics": selection_diagnostics,
         "selected_features": int(len(selected)),
+        "selected_per_signal": _resumen_por_signal(selected),
+        "selected_pairs_above_corr": pairs_above,
+        "selected_max_corr_pair": list(max_pair) if max_pair is not None else None,
+        "selected_max_corr_value": max_corr_among_selected,
         "selected_feature_names": selected,
     }
 

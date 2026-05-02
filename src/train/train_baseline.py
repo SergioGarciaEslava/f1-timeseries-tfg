@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import gc
+import json
+import datetime
 
 import joblib
 import numpy as np
@@ -28,7 +30,7 @@ from src.train.models import (
     construir_modelo_por_nombre,
     predecir_features_modelo,
 )
-from src.train.preprocessing import preparar_variables
+from src.train.preprocessing import preparar_variables, construir_contrato_features
 from src.utils import asegurar_directorios, imprimir_fase
 
 METRICS_CSV_FILE = config.paths.artifacts_dir / "model_results.csv"
@@ -75,7 +77,7 @@ def _ejecutar_deteccion_anomalias(
         _da.THRESHOLDS_FILE,
         {
             "model_name": model_name,
-            "threshold": threshold,
+            "threshold": float(threshold),
             "quantile": float(config.anomaly.threshold_quantile),
             "scored_samples": int(summary.total_samples),
             "scored_years": sorted(summary.scored_years),
@@ -94,7 +96,7 @@ def ejecutar_entrenamiento() -> None:
         print(f"No existe el dataset final: {FINAL_DATASET_FILE}")
         return
 
-    train_years = getattr(config, "TRAIN_YEARS", None)
+    train_years = getattr(config.extract, "years", None)
     if train_years:
         print(f"Anos usados en entrenamiento: {list(train_years)}")
 
@@ -151,6 +153,10 @@ def ejecutar_entrenamiento() -> None:
 
     train_data = cargar_tabla_division(sampled_train_laps, training_columns)
     test_data = cargar_tabla_division(sampled_test_laps, training_columns)
+    
+    # IMPORTANTE: Guardamos una copia de train_data crudo antes de prepararlo 
+    # para poder construir el contrato correctamente
+    raw_train_data = train_data.copy()
 
     guardar_informacion_division(
         train_laps=train_laps,
@@ -169,6 +175,16 @@ def ejecutar_entrenamiento() -> None:
         train_data, test_data
     )
     del train_data, test_data
+    gc.collect()
+    
+    print("Construyendo contrato del modelo...")
+    contrato = construir_contrato_features(raw_train_data, x_train)
+    contrato_file = config.paths.models_dir / "feature_columns.json"
+    with open(contrato_file, "w") as f:
+        json.dump(contrato, f, indent=2)
+    print(f"Contrato de features guardado en: {contrato_file}")
+    
+    del raw_train_data
     gc.collect()
 
     scaler = StandardScaler(copy=False)
@@ -196,7 +212,8 @@ def ejecutar_entrenamiento() -> None:
         predictions[f"y_pred_{model_name}"] = y_pred
         joblib.dump(model, config.paths.models_dir / f"{model_name}.joblib")
 
-    joblib.dump(scaler, config.paths.models_dir / "linear_scaler.joblib")
+    scaler_file = config.paths.models_dir / "linear_scaler.joblib"
+    joblib.dump(scaler, scaler_file)
 
     metrics_df = pd.DataFrame(metrics_rows).sort_values("RMSE")
     metrics_df.to_csv(METRICS_CSV_FILE, index=False)
@@ -204,8 +221,26 @@ def ejecutar_entrenamiento() -> None:
     predictions.to_parquet(PREDICTIONS_FILE, index=False)
     print(metrics_df.to_string(index=False))
 
+    best_model_name = str(metrics_df.iloc[0]["model"])
+    
+    print(f"Guardando metadatos del mejor modelo: {best_model_name}")
+    model_metadata = {
+        "best_model_name": best_model_name,
+        "best_model_metric": "RMSE",
+        "best_model_metric_value": float(metrics_df.iloc[0]["RMSE"]),
+        "scaler_file": str(scaler_file.relative_to(config.paths.project_root)),
+        "scaler_applied_to": "all_models",
+        "models": metrics_df.to_dict(orient="records"),
+        "training_rows": len(x_train),
+        "training_years": train_years if train_years else [],
+        "created_at": datetime.datetime.now().isoformat()
+    }
+    
+    metadata_file = config.paths.models_dir / "model_metadata.json"
+    with open(metadata_file, "w") as f:
+        json.dump(model_metadata, f, indent=2)
+
     if config.train.run_anomaly_detection:
-        best_model_name = str(metrics_df.iloc[0]["model"])
         best_model = cargar_modelo(best_model_name)
         if best_model is not None:
             _ejecutar_deteccion_anomalias(

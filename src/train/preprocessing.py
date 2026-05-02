@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from typing import Any
 
 from src.config import config
 
@@ -15,7 +16,8 @@ DROP_COLUMNS = ["Time", "SessionTime", "Date"]
 def normalizar_tabla(df: pd.DataFrame) -> pd.DataFrame:
     """Limpieza comun para entrenamiento y scoring por lotes."""
     df = df.replace([np.inf, -np.inf], np.nan)
-    df = df.dropna(subset=[config.train.target_column]).copy()
+    if config.train.target_column in df.columns:
+        df = df.dropna(subset=[config.train.target_column]).copy()
 
     for col in df.select_dtypes(include=["bool"]).columns:
         df[col] = df[col].astype("int8")
@@ -82,3 +84,62 @@ def preparar_variables(
     enc_train, enc_test = codificar_categoricas(train_feat, test_feat)
     info_cols = [col for col in PREDICTION_INFO_COLUMNS if col in test_data.columns]
     return enc_train, enc_test, y_train, y_test, test_data[info_cols].copy()
+
+
+def construir_contrato_features(
+    train_data: pd.DataFrame,
+    encoded_train: pd.DataFrame,
+) -> dict[str, Any]:
+    """Extrae metadatos de la matriz OHE para replicarla en inferencia (contrato)."""
+    drop_cols = ["LapUID", config.train.target_column]
+    
+    # IMPORTANTE: No excluimos DROP_COLUMNS de training_columns porque 
+    # preparar_variables() tampoco las excluye (a menos que se hayan quitado en el dataset base).
+    # Las columnas de entrenamiento deben ser exactamente las que recibe el df crudo,
+    # restando solo las que explícitamente se dropean en preparar_variables.
+    training_columns = [
+        col for col in train_data.columns if col not in drop_cols
+    ]
+    
+    use_cat = [col for col in CATEGORICAL_COLUMNS if col in train_data.columns]
+    categorical_categories = {}
+    
+    for col in use_cat:
+        vals = train_data[col].astype("string").fillna("Unknown")
+        categorical_categories[col] = pd.Index(vals.unique()).tolist()
+
+    return {
+        "target_column": config.train.target_column,
+        "training_columns": training_columns,
+        "categorical_columns": use_cat,
+        "categorical_categories": categorical_categories,
+        "encoded_feature_order": encoded_train.columns.tolist(),
+        "drop_columns": drop_cols,
+        "preprocessing_drop_columns": DROP_COLUMNS,
+    }
+
+
+def reconstruir_matriz_features(
+    raw: pd.DataFrame,
+    contrato: dict[str, Any],
+) -> pd.DataFrame:
+    """Aplica el contrato a datos crudos para forzar la matriz OHE exacta del train."""
+    df = normalizar_tabla(raw.copy())
+    
+    # 1. Filtramos columnas usando la lista original antes del get_dummies
+    df = df[[col for col in contrato["training_columns"] if col in df.columns]]
+    
+    # 2. Aplicamos categoricas forzando las categorias exactas del contrato
+    for col in contrato["categorical_columns"]:
+        if col in df.columns:
+            vals = df[col].astype("string").fillna("Unknown")
+            cats = contrato["categorical_categories"][col]
+            df[col] = pd.Categorical(vals, categories=cats)
+            
+    # 3. get_dummies
+    df_encoded = pd.get_dummies(
+        df, columns=contrato["categorical_columns"], drop_first=False, dtype=np.int8
+    )
+    
+    # 4. Forzamos el orden y columnas exactas. Las nuevas se ignoran, las ausentes -> 0.
+    return df_encoded.reindex(columns=contrato["encoded_feature_order"], fill_value=0)

@@ -35,6 +35,11 @@ def run_pipeline() -> None:
 
         ejecutar_evaluacion()
 
+    if config.pipeline.run_explainability:
+        from src.train.explain_model import ejecutar_explicabilidad
+
+        ejecutar_explicabilidad()
+
     if config.pipeline.run_inspect_anomaly_phase:
         from src.train.inspect_anomalies import ejecutar_inspeccion_anomalias
 
