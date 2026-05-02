@@ -245,16 +245,21 @@ def crear_grafico_telemetria(
     telemetry_referencia: pd.DataFrame | None = None,
 ) -> go.Figure:
     fig = make_subplots(
-        rows=3,
+        rows=4,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.06,
-        subplot_titles=("Speed & RPM", "Throttle & Brake", "Prediction error"),
-        specs=[[{"secondary_y": True}], [{}], [{}]],
-        row_heights=[0.38, 0.28, 0.34],
+        vertical_spacing=0.05,
+        subplot_titles=(
+            "Speed & RPM",
+            "Throttle & Brake",
+            "Prediction error",
+            "Predicción vs realidad (y_true / y_hat)",
+        ),
+        specs=[[{"secondary_y": True}], [{}], [{}], [{}]],
+        row_heights=[0.27, 0.20, 0.27, 0.26],
     )
     if telemetry.empty:
-        return _aplicar_layout_base(fig, height=480)
+        return _aplicar_layout_base(fig, height=640)
 
     x_column = "Distance" if "Distance" in telemetry.columns else "SampleInLap"
 
@@ -268,9 +273,7 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["cyan_muted"], "width": 1.8},
                 name="Speed",
             ),
-            row=1,
-            col=1,
-            secondary_y=False,
+            row=1, col=1, secondary_y=False,
         )
     if "RPM" in telemetry.columns:
         fig.add_trace(
@@ -278,12 +281,10 @@ def crear_grafico_telemetria(
                 x=telemetry[x_column],
                 y=telemetry["RPM"],
                 mode="lines",
-                line={"color": TOKENS["text_muted"], "width": 1.2},
+                line={"color": TOKENS["text_muted"], "width": 1.0},
                 name="RPM",
             ),
-            row=1,
-            col=1,
-            secondary_y=True,
+            row=1, col=1, secondary_y=True,
         )
 
     # Panel 2: Throttle + Brake
@@ -293,11 +294,10 @@ def crear_grafico_telemetria(
                 x=telemetry[x_column],
                 y=telemetry["Throttle"],
                 mode="lines",
-                line={"color": TOKENS["text"], "width": 1.5},
+                line={"color": TOKENS["text"], "width": 1.4},
                 name="Throttle",
             ),
-            row=2,
-            col=1,
+            row=2, col=1,
         )
     if "Brake" in telemetry.columns:
         fig.add_trace(
@@ -305,14 +305,13 @@ def crear_grafico_telemetria(
                 x=telemetry[x_column],
                 y=telemetry["Brake"],
                 mode="lines",
-                line={"color": TOKENS["warning"], "width": 1.5},
+                line={"color": TOKENS["warning"], "width": 1.4},
                 name="Brake",
             ),
-            row=2,
-            col=1,
+            row=2, col=1,
         )
 
-    # Panel 3: prediction_error + y_true + y_hat
+    # Panel 3: prediction_error solo (sin y_true/y_hat para no mezclar escalas)
     if "prediction_error" in telemetry.columns:
         fig.add_trace(
             go.Scattergl(
@@ -322,20 +321,30 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["danger"], "width": 1.8},
                 name="Prediction error",
             ),
-            row=3,
-            col=1,
+            row=3, col=1,
         )
+    threshold = (thresholds or {}).get("threshold")
+    if threshold is not None:
+        t = float(threshold)
+        fig.add_hline(y=t, row=3, col=1, line_dash="dot", line_color=TOKENS["warning"])
+        fig.add_hline(y=-t, row=3, col=1, line_dash="dot", line_color=TOKENS["warning"])
+        fig.add_hrect(
+            y0=-t, y1=t, row=3, col=1,
+            fillcolor=TOKENS["surface_3"], opacity=0.35, line_width=0,
+        )
+    fig.add_hline(y=0, row=3, col=1, line_color=TOKENS["text_dim"], opacity=0.45)
+
+    # Panel 4: y_true vs y_hat (debug del modelo, escala propia)
     if "y_true" in telemetry.columns:
         fig.add_trace(
             go.Scattergl(
                 x=telemetry[x_column],
                 y=telemetry["y_true"],
                 mode="lines",
-                line={"color": TOKENS["text_muted"], "width": 1.0, "dash": "dot"},
-                name="Actual",
+                line={"color": TOKENS["text"], "width": 1.3},
+                name="y_true (real)",
             ),
-            row=3,
-            col=1,
+            row=4, col=1,
         )
     if "y_hat" in telemetry.columns:
         fig.add_trace(
@@ -343,57 +352,29 @@ def crear_grafico_telemetria(
                 x=telemetry[x_column],
                 y=telemetry["y_hat"],
                 mode="lines",
-                line={"color": TOKENS["ok"], "width": 1.0, "dash": "dot"},
-                name="Predicted",
+                line={"color": TOKENS["ok"], "width": 1.3, "dash": "dot"},
+                name="y_hat (predicho)",
             ),
-            row=3,
-            col=1,
+            row=4, col=1,
         )
 
-    # Threshold band in panel 3
-    threshold = (thresholds or {}).get("threshold")
-    if threshold is not None:
-        t = float(threshold)
-        fig.add_hline(y=t, row=3, col=1, line_dash="dot", line_color=TOKENS["warning"])
-        fig.add_hline(y=-t, row=3, col=1, line_dash="dot", line_color=TOKENS["warning"])
-        fig.add_hrect(
-            y0=-t,
-            y1=t,
-            row=3,
-            col=1,
-            fillcolor=TOKENS["surface_3"],
-            opacity=0.35,
-            line_width=0,
-        )
-    fig.add_hline(y=0, row=3, col=1, line_color=TOKENS["text_dim"], opacity=0.45)
-
-    # Anomaly shading across all 3 panels
+    # Anomaly shading en paneles 1, 2, 3
     intervals = _obtener_intervalos_anomalias(telemetry, x_column)
     for x0, x1 in intervals:
-        for r in [1, 2, 3]:
+        for r in (1, 2, 3):
             fig.add_vrect(
-                x0=x0,
-                x1=x1,
-                row=r,
-                col=1,
-                fillcolor=TOKENS["danger"],
-                opacity=0.08,
-                line_width=0,
+                x0=x0, x1=x1, row=r, col=1,
+                fillcolor=TOKENS["danger"], opacity=0.08, line_width=0,
             )
 
-    # Reference lap overlay (dotted faint lines)
+    # Reference lap overlay en paneles 1 y 2
     if telemetry_referencia is not None and not telemetry_referencia.empty:
         ref_x = (
             telemetry_referencia[x_column]
             if x_column in telemetry_referencia.columns
             else telemetry_referencia.get("SampleInLap")
         )
-        for col_name, row_num in [
-            ("Speed", 1),
-            ("RPM", 1),
-            ("Throttle", 2),
-            ("Brake", 2),
-        ]:
+        for col_name, row_num in [("Speed", 1), ("Throttle", 2), ("Brake", 2)]:
             if col_name in telemetry_referencia.columns and ref_x is not None:
                 fig.add_trace(
                     go.Scattergl(
@@ -402,37 +383,32 @@ def crear_grafico_telemetria(
                         mode="lines",
                         line={"color": TOKENS["text_dim"], "width": 1.0, "dash": "dot"},
                         name=f"Ref {col_name}",
-                        opacity=0.3,
+                        opacity=0.35,
                         showlegend=False,
                     ),
-                    row=row_num,
-                    col=1,
+                    row=row_num, col=1,
                 )
 
-    # Selected sample cursor
+    # Cursor de muestra seleccionada en los 4 paneles
     if selected_sample is not None and "SampleInLap" in telemetry.columns:
         selected = telemetry.loc[
             telemetry["SampleInLap"].astype(int) == int(selected_sample)
         ]
         if not selected.empty:
             selected_x = selected.iloc[0][x_column]
-            for r in [1, 2, 3]:
+            for r in (1, 2, 3, 4):
                 fig.add_vline(
-                    x=selected_x,
-                    row=r,
-                    col=1,
-                    line_color=TOKENS["text_dim"],
-                    line_dash="dot",
+                    x=selected_x, row=r, col=1,
+                    line_color=TOKENS["accent"], line_dash="dot", line_width=1.5,
                 )
 
-    # Axis styling
     fig.update_xaxes(
-        title_text=f"Distance (m)" if x_column == "Distance" else "Sample in lap",
+        title_text="Distance (m)" if x_column == "Distance" else "Sample in lap",
         gridcolor=TOKENS["surface_3"],
         zeroline=False,
     )
     fig.update_yaxes(gridcolor=TOKENS["surface_3"], zeroline=False)
-    return _aplicar_layout_base(fig, height=480)
+    return _aplicar_layout_base(fig, height=640)
 
 
 def crear_grafico_shap_local(shap_values: pd.DataFrame) -> go.Figure:

@@ -54,9 +54,9 @@ class TestDashboardCharts(unittest.TestCase):
         )
 
         self.assertIsInstance(figure, go.Figure)
-        self.assertEqual(figure.layout.height, 480)
-        # 3 paneles: Speed&RPM, Throttle&Brake, Prediction error
-        self.assertGreaterEqual(len(figure.data), 5)
+        self.assertEqual(figure.layout.height, 640)
+        # 4 paneles: Speed&RPM, Throttle&Brake, Prediction error, y_true/y_hat
+        self.assertGreaterEqual(len(figure.data), 6)
 
     def test_telemetry_chart_con_referencia(self):
         from src.dashboard import charts
@@ -111,6 +111,26 @@ class TestDashboardCharts(unittest.TestCase):
 
         self.assertIsInstance(figure, go.Figure)
         self.assertEqual(len(figure.data), 1)
+
+    def test_telemetria_tiene_4_subplots(self):
+        from src.dashboard import charts
+
+        df = pd.DataFrame({
+            "Distance": list(range(5)), "SampleInLap": list(range(5)),
+            "Speed": [100, 110, 120, 115, 105],
+            "Throttle": [0.5, 0.6, 0.7, 0.6, 0.5],
+            "Brake": [0, 0, 0, 0, 0],
+            "RPM": [10000, 11000, 12000, 11500, 10500],
+            "prediction_error": [0.1, -0.2, 0.5, 0.3, -0.1],
+            "y_true": [10.0, 11.0, 12.0, 11.5, 10.5],
+            "y_hat": [10.1, 10.8, 12.5, 11.2, 10.6],
+            "is_anomaly": [False, False, True, False, False],
+        })
+        fig = charts.crear_grafico_telemetria(df, thresholds={"threshold": 0.4})
+        # 4 filas → al menos 4 ejes y (más el secondary_y de fila 1)
+        yaxes = [k for k in fig.layout.to_plotly_json() if k.startswith("yaxis")]
+        self.assertGreaterEqual(len(yaxes), 4)
+        self.assertEqual(fig.layout.height, 640)
 
     def test_gauge_score_devuelve_indicator(self):
         from src.dashboard import charts
