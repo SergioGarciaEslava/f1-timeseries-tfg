@@ -17,6 +17,7 @@ TOKENS = {
     "ok": "#A8D8C4",
     "explain": "#8E7AB5",
     "cyan_muted": "#7FBBC2",
+    "accent": "#E10600",
 }
 
 SEVERITY_COLORS = {
@@ -45,12 +46,14 @@ def css() -> str:
       --ok: {TOKENS["ok"]};
       --explain: {TOKENS["explain"]};
       --cyan-muted: {TOKENS["cyan_muted"]};
+      --accent: {TOKENS["accent"]};
     }}
     .stApp {{
       background: var(--bg);
       color: var(--text);
       font-family: Inter, Geist, Manrope, system-ui, sans-serif;
       font-feature-settings: "tnum" 1;
+      font-weight: 400;
     }}
     section[data-testid="stSidebar"] {{
       background: var(--surface);
@@ -74,10 +77,10 @@ def css() -> str:
     }}
     .f1-title {{
       color: var(--text);
-      font-size: 30px;
-      font-weight: 500;
+      font-size: 36px;
+      font-weight: 700;
       margin: 0;
-      letter-spacing: 0;
+      letter-spacing: -0.5px;
     }}
     .f1-caption {{
       color: var(--text-muted);
@@ -206,6 +209,34 @@ def css() -> str:
       width: 2px;
       background: var(--danger);
       transform: translateX(-50%);
+    }}
+    .kpi-hero {{
+      color: var(--text);
+      font-size: 48px;
+      font-weight: 700;
+      line-height: 1.0;
+      font-feature-settings: "tnum" 1;
+    }}
+    .kpi-hero-label {{
+      color: var(--text-muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      margin-top: 0.35rem;
+    }}
+    .section-title {{
+      color: var(--text);
+      font-size: 20px;
+      font-weight: 600;
+      margin: 0.25rem 0 0.15rem 0;
+    }}
+    .section-caption {{
+      color: var(--text-muted);
+      font-size: 13px;
+      margin-bottom: 0.9rem;
+    }}
+    .accent {{
+      color: var(--accent);
     }}
     </style>
     """
