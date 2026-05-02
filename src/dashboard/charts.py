@@ -74,6 +74,56 @@ def _aplicar_layout_base(fig: go.Figure, height: int | None = None) -> go.Figure
     return fig
 
 
+def crear_gauge_score(
+    score: float,
+    threshold: float,
+    warning_threshold: float | None,
+    severity: str,
+) -> go.Figure:
+    """Gauge con aguja y bandas verde/amarillo/rojo para el anomaly score."""
+    max_axis = max(threshold * 1.6, score * 1.15, threshold + 0.01)
+    warning = warning_threshold if warning_threshold is not None else threshold * 0.7
+
+    color_by_severity = {
+        "normal": TOKENS["ok"],
+        "warning": TOKENS["warning"],
+        "high": TOKENS["danger"],
+    }
+    bar_color = color_by_severity.get(severity, TOKENS["text"])
+
+    fig = go.Figure(
+        go.Indicator(
+            mode="gauge+number",
+            value=float(score),
+            number={
+                "font": {"color": TOKENS["text"], "size": 38},
+                "valueformat": ".3f",
+            },
+            gauge={
+                "axis": {
+                    "range": [0, max_axis],
+                    "tickcolor": TOKENS["text_dim"],
+                    "tickfont": {"color": TOKENS["text_dim"], "size": 10},
+                },
+                "bar": {"color": bar_color, "thickness": 0.25},
+                "bgcolor": TOKENS["surface_2"],
+                "borderwidth": 0,
+                "steps": [
+                    {"range": [0, warning], "color": "rgba(168, 216, 196, 0.18)"},
+                    {"range": [warning, threshold], "color": "rgba(217, 164, 65, 0.20)"},
+                    {"range": [threshold, max_axis], "color": "rgba(179, 38, 30, 0.22)"},
+                ],
+                "threshold": {
+                    "line": {"color": TOKENS["text"], "width": 2},
+                    "thickness": 0.85,
+                    "value": float(threshold),
+                },
+            },
+        )
+    )
+    return _aplicar_layout_base(fig, height=240)
+
+
 def crear_mapa_circuito(
     telemetry: pd.DataFrame, selected_sample: int | None = None
 ) -> go.Figure:

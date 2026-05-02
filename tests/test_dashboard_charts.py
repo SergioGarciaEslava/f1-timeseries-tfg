@@ -112,6 +112,18 @@ class TestDashboardCharts(unittest.TestCase):
         self.assertIsInstance(figure, go.Figure)
         self.assertEqual(len(figure.data), 1)
 
+    def test_gauge_score_devuelve_indicator(self):
+        from src.dashboard import charts
+
+        fig = charts.crear_gauge_score(
+            score=0.5, threshold=0.4, warning_threshold=0.25, severity="high"
+        )
+        self.assertIsInstance(fig, go.Figure)
+        self.assertEqual(len(fig.data), 1)
+        self.assertEqual(fig.data[0].type, "indicator")
+        self.assertAlmostEqual(fig.data[0].value, 0.5)
+        self.assertEqual(fig.layout.height, 240)
+
     def test_sector_bar_devuelve_figure(self):
         from src.dashboard import charts
 

@@ -58,8 +58,53 @@ def kpis_hero(kpis: dict, metrics: pd.DataFrame, metadata: dict) -> None:
 
 
 def panel_score(scores: pd.DataFrame, sample_in_lap: int | None, thresholds: dict) -> None:
-    """Panel de score de la muestra seleccionada. Reemplazado por gauge en fase 3."""
-    panel_anomalia(scores, sample_in_lap, thresholds)
+    """Gauge de anomaly score + 3 KPIs compactos de la muestra seleccionada."""
+    if scores.empty or sample_in_lap is None:
+        empty_state("Sin muestra seleccionada", "Selecciona una anomalía en los filtros.")
+        return
+    selected = scores.loc[scores["SampleInLap"].astype(int) == int(sample_in_lap)]
+    if selected.empty:
+        empty_state("Sin score", "Esta muestra no tiene anomaly score.")
+        return
+
+    row = selected.iloc[0]
+    threshold = row.get("threshold")
+    if pd.isna(threshold):
+        threshold = thresholds.get("threshold")
+    warning = row.get("visual_warning_threshold")
+    if pd.isna(warning):
+        warning = thresholds.get("visual_warning_threshold")
+    severity = str(row.get("severity") or "normal").lower()
+    score = float(row.get("anomaly_score") or 0.0)
+    t = float(threshold or 0.01)
+
+    st.plotly_chart(
+        charts.crear_gauge_score(score, t, warning, severity),
+        use_container_width=True,
+        config={"displayModeBar": False},
+    )
+    st.markdown(
+        f'<div style="text-align:center;margin-top:-0.5rem;">{severity_badge(severity)}</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown("<div style='margin-top:0.75rem'></div>", unsafe_allow_html=True)
+
+    # 3 KPIs compactos: prediction_error, y_true, y_hat
+    sub = st.columns(3)
+    items = [
+        (_format_signed(row.get("prediction_error")), "prediction_error"),
+        (_format_number(row.get("y_true")), "y_true"),
+        (_format_number(row.get("y_hat")), "y_hat"),
+    ]
+    for col, (value, label) in zip(sub, items):
+        with col:
+            st.markdown(
+                f'<div style="text-align:center;">'
+                f'<div class="metric-number">{value}</div>'
+                f'<div class="metric-label">{label}</div>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
 
 
 # Alias para compatibilidad
