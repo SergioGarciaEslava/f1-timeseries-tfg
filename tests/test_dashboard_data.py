@@ -79,6 +79,68 @@ class TestDashboardData(unittest.TestCase):
         self.assertEqual(result.loc[0, "absolute_error"], 2.0)
         self.assertEqual(result.loc[1, "severity"], "high")
 
+    def test_calcular_kpis_globales_con_scores_vacios(self):
+        from src.dashboard import data
+
+        kpis = data.calcular_kpis_globales(
+            pd.DataFrame(), {}, {"best_model_name": "RF"}
+        )
+        self.assertEqual(kpis["total_anomalies"], 0)
+        self.assertEqual(kpis["anomaly_rate"], 0.0)
+        self.assertEqual(kpis["model_name"], "RF")
+
+    def test_calcular_kpis_globales_con_scores(self):
+        from src.dashboard import data
+
+        scores = pd.DataFrame(
+            {
+                "is_anomaly": [False, True, True, False],
+            }
+        )
+        kpis = data.calcular_kpis_globales(scores, {"threshold": 2.5}, {})
+        self.assertEqual(kpis["total_anomalies"], 2)
+        self.assertAlmostEqual(kpis["anomaly_rate"], 0.5)
+
+    def test_obtener_top_anomalous_laps_filtra_y_ordena(self):
+        from src.dashboard import data
+
+        anomaly_by_lap = pd.DataFrame(
+            {
+                "LapUID": ["lap-a", "lap-b", "lap-c"],
+                "Year": [2023, 2023, 2024],
+                "GP": ["Monaco", "Monaco", "Monaco"],
+                "Driver": ["VER", "VER", "VER"],
+                "LapNumber": [1, 2, 3],
+                "max_anomaly_score": [1.5, 5.2, 3.0],
+                "max_severity": ["normal", "high", "warning"],
+                "mean_anomaly_score": [0.5, 2.0, 1.0],
+            }
+        )
+        result = data.obtener_top_anomalous_laps(
+            anomaly_by_lap, year=2023, gp="Monaco", driver="VER", n=2
+        )
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result.iloc[0]["LapUID"], "lap-b")
+        self.assertEqual(result.iloc[1]["LapUID"], "lap-a")
+
+    def test_cargar_telemetria_vuelta_referencia_devuelve_vacio_si_no_hay_candidatos(
+        self,
+    ):
+        from src.dashboard import data
+
+        anomaly_by_lap = pd.DataFrame(
+            {
+                "LapUID": ["lap-1"],
+                "Year": [2023],
+                "GP": ["Monaco"],
+                "Driver": ["VER"],
+                "max_severity": ["high"],
+                "mean_anomaly_score": [2.0],
+            }
+        )
+        ref = data.cargar_telemetria_vuelta_referencia("lap-1", anomaly_by_lap)
+        self.assertTrue(ref.empty)
+
 
 if __name__ == "__main__":
     unittest.main()

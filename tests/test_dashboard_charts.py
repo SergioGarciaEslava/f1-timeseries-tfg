@@ -12,13 +12,13 @@ class TestDashboardCharts(unittest.TestCase):
 
         telemetry = pd.DataFrame(
             {
-                "X": [0.0, 1.0, 2.0],
-                "Y": [0.0, 0.5, 0.0],
-                "Distance": [0.0, 10.0, 20.0],
-                "SampleInLap": [1, 2, 3],
-                "prediction_error": [0.0, 1.0, 5.0],
-                "anomaly_score": [0.0, 1.0, 5.0],
-                "severity": ["normal", "warning", "high"],
+                "X": [0.0, 1.0, 2.0, 3.0, 4.0],
+                "Y": [0.0, 0.5, 0.0, 0.5, 0.0],
+                "Distance": [0.0, 10.0, 20.0, 30.0, 40.0],
+                "SampleInLap": [1, 2, 3, 4, 5],
+                "prediction_error": [0.0, 1.0, 5.0, 2.0, 0.5],
+                "anomaly_score": [0.0, 1.0, 5.0, 2.0, 0.5],
+                "severity": ["normal", "warning", "high", "warning", "normal"],
             }
         )
 
@@ -26,8 +26,39 @@ class TestDashboardCharts(unittest.TestCase):
 
         self.assertIsInstance(figure, go.Figure)
         self.assertGreaterEqual(len(figure.data), 3)
+        self.assertEqual(figure.layout.height, 620)
 
     def test_telemetry_chart_devuelve_figure(self):
+        from src.dashboard import charts
+
+        telemetry = pd.DataFrame(
+            {
+                "Distance": [0.0, 10.0, 20.0, 30.0, 40.0],
+                "SampleInLap": [1, 2, 3, 4, 5],
+                "Speed": [210.0, 212.0, 214.0, 215.0, 216.0],
+                "Throttle": [80.0, 90.0, 100.0, 95.0, 85.0],
+                "Brake": [0.0, 0.0, 1.0, 0.0, 0.0],
+                "RPM": [10500.0, 10600.0, 10700.0, 10800.0, 10900.0],
+                "prediction_error": [0.0, 1.0, -3.0, 2.0, 0.5],
+                "y_true": [10.0, 11.0, 12.0, 13.0, 14.0],
+                "y_hat": [10.0, 10.0, 15.0, 11.0, 13.5],
+                "is_anomaly": [False, False, True, True, False],
+                "severity": ["normal", "normal", "high", "warning", "normal"],
+            }
+        )
+
+        figure = charts.crear_grafico_telemetria(
+            telemetry,
+            selected_sample=2,
+            thresholds={"threshold": 2.5},
+        )
+
+        self.assertIsInstance(figure, go.Figure)
+        self.assertEqual(figure.layout.height, 480)
+        # 3 paneles: Speed&RPM, Throttle&Brake, Prediction error
+        self.assertGreaterEqual(len(figure.data), 5)
+
+    def test_telemetry_chart_con_referencia(self):
         from src.dashboard import charts
 
         telemetry = pd.DataFrame(
@@ -39,16 +70,29 @@ class TestDashboardCharts(unittest.TestCase):
                 "Brake": [0.0, 0.0, 1.0],
                 "RPM": [10500.0, 10600.0, 10700.0],
                 "prediction_error": [0.0, 1.0, -3.0],
-                "severity": ["normal", "warning", "high"],
+                "y_true": [10.0, 11.0, 12.0],
+                "y_hat": [10.0, 10.0, 15.0],
+                "is_anomaly": [False, False, True],
+            }
+        )
+        ref = pd.DataFrame(
+            {
+                "Distance": [0.0, 10.0, 20.0],
+                "SampleInLap": [1, 2, 3],
+                "Speed": [200.0, 205.0, 210.0],
+                "Throttle": [70.0, 80.0, 90.0],
+                "Brake": [0.0, 0.0, 0.0],
+                "RPM": [10000.0, 10200.0, 10400.0],
             }
         )
 
         figure = charts.crear_grafico_telemetria(
-            telemetry, selected_sample=2, thresholds={"threshold": 2.5}
+            telemetry,
+            selected_sample=2,
+            thresholds={"threshold": 2.5},
+            telemetry_referencia=ref,
         )
-
         self.assertIsInstance(figure, go.Figure)
-        self.assertEqual(len(figure.data), 5)
 
     def test_shap_chart_devuelve_figure(self):
         from src.dashboard import charts
@@ -67,6 +111,19 @@ class TestDashboardCharts(unittest.TestCase):
 
         self.assertIsInstance(figure, go.Figure)
         self.assertEqual(len(figure.data), 1)
+
+    def test_sector_bar_devuelve_figure(self):
+        from src.dashboard import charts
+
+        telemetry = pd.DataFrame(
+            {
+                "Distance": [0.0, 500.0, 1000.0, 1500.0, 2000.0],
+                "SampleInLap": [1, 2, 3, 4, 5],
+            }
+        )
+        figure = charts.crear_barra_sectores(telemetry, selected_sample=3)
+        self.assertIsInstance(figure, go.Figure)
+        self.assertEqual(figure.layout.height, 30)
 
 
 if __name__ == "__main__":

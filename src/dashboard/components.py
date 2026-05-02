@@ -171,12 +171,23 @@ def panel_circuito(telemetry: pd.DataFrame, sample_in_lap: int | None) -> None:
         )
         return
     st.plotly_chart(
-        charts.crear_mapa_circuito(telemetry, sample_in_lap), use_container_width=True
+        charts.crear_mapa_circuito(telemetry, sample_in_lap),
+        use_container_width=True,
+        config={"displayModeBar": False},
+    )
+    # Barra de sectores
+    st.plotly_chart(
+        charts.crear_barra_sectores(telemetry, sample_in_lap),
+        use_container_width=True,
+        config={"displayModeBar": False},
     )
 
 
 def panel_telemetria(
-    telemetry: pd.DataFrame, sample_in_lap: int | None, thresholds: dict
+    telemetry: pd.DataFrame,
+    sample_in_lap: int | None,
+    thresholds: dict,
+    telemetry_referencia: pd.DataFrame | None = None,
 ) -> None:
     st.markdown(
         '<div class="panel-title">Synchronized telemetry</div>', unsafe_allow_html=True
@@ -185,8 +196,11 @@ def panel_telemetria(
         empty_state("No telemetry found.", "Run the dataset build phase first.")
         return
     st.plotly_chart(
-        charts.crear_grafico_telemetria(telemetry, sample_in_lap, thresholds),
+        charts.crear_grafico_telemetria(
+            telemetry, sample_in_lap, thresholds, telemetry_referencia
+        ),
         use_container_width=True,
+        config={"displayModeBar": False},
     )
 
 

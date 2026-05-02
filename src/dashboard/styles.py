@@ -27,7 +27,7 @@ SEVERITY_COLORS = {
 
 
 def css() -> str:
-    """Devuelve CSS minimo para Streamlit."""
+    """Devuelve CSS expandido para el dashboard polish v2."""
     return f"""
     <style>
     :root {{
@@ -55,6 +55,8 @@ def css() -> str:
     section[data-testid="stSidebar"] {{
       background: var(--surface);
       border-right: 1px solid var(--border);
+      min-width: 260px !important;
+      max-width: 280px !important;
     }}
     .block-container {{
       padding-top: 1.4rem;
@@ -141,6 +143,69 @@ def css() -> str:
       padding: 1rem;
       text-align: center;
       background: var(--surface);
+    }}
+    .sidebar-kpi {{
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.6rem;
+      margin-bottom: 0.6rem;
+    }}
+    .sidebar-kpi-value {{
+      color: var(--text);
+      font-size: 20px;
+      font-weight: 500;
+      line-height: 1.2;
+      font-feature-settings: "tnum" 1;
+    }}
+    .sidebar-kpi-label {{
+      color: var(--text-dim);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }}
+    .top-laps-header {{
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      margin: 1rem 0 0.4rem 0;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.3rem;
+    }}
+    .sector-bar-container {{
+      display: flex;
+      height: 22px;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      margin-top: 0.5rem;
+      position: relative;
+    }}
+    .sector-bar-segment {{
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      border-right: 1px solid var(--border);
+    }}
+    .sector-bar-segment:last-child {{
+      border-right: none;
+    }}
+    .sector-bar-segment.active {{
+      background: var(--surface-3);
+      color: var(--text);
+    }}
+    .sector-indicator {{
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--danger);
+      transform: translateX(-50%);
     }}
     </style>
     """

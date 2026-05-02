@@ -62,8 +62,11 @@ def main() -> None:
     metadata = _cargar_model_metadata()
     shap_summary = _cargar_shap_summary()
 
+    # KPIs globales para sidebar
+    kpis = data.calcular_kpis_globales(scores, thresholds, metadata)
+
     st.sidebar.title("Filters")
-    context = selectors.seleccionar_contexto(anomaly_by_lap, scores)
+    context = selectors.seleccionar_contexto(anomaly_by_lap, scores, kpis=kpis)
     components.header(context, metadata, thresholds)
 
     lap_uid = context.get("lap_uid")
@@ -78,13 +81,21 @@ def main() -> None:
     lap_scores = scores.loc[scores["LapUID"].astype(str) == str(lap_uid)].copy()
     telemetry = _cargar_telemetria_vuelta(str(lap_uid))
     telemetry = data.unir_telemetria_con_scores(telemetry, lap_scores)
+
+    # Cargar vuelta de referencia
+    telemetry_ref = data.cargar_telemetria_vuelta_referencia(
+        str(lap_uid), anomaly_by_lap
+    )
+    if not telemetry_ref.empty:
+        telemetry_ref = data.unir_telemetria_con_scores(telemetry_ref, scores)
+
     shap_local = (
         _cargar_shap_local(str(lap_uid), int(sample_in_lap))
         if sample_in_lap is not None
         else pd.DataFrame()
     )
 
-    center_col, right_col = st.columns([2.2, 1])
+    center_col, right_col = st.columns([2.4, 1])
     with center_col:
         with st.container():
             components.panel_circuito(telemetry, sample_in_lap)
@@ -96,7 +107,7 @@ def main() -> None:
         with st.container():
             components.panel_metricas(metrics, thresholds, scores, metadata)
 
-    components.panel_telemetria(telemetry, sample_in_lap, thresholds)
+    components.panel_telemetria(telemetry, sample_in_lap, thresholds, telemetry_ref)
 
 
 if __name__ == "__main__":
