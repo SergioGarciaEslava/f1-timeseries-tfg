@@ -19,24 +19,52 @@ def empty_state(title: str, detail: str) -> None:
     )
 
 
-def header(context: dict, metadata: dict, thresholds: dict) -> None:
-    model_name = (
-        metadata.get("best_model_name") or thresholds.get("model_name") or "unknown"
-    )
-    title = "F1 Anomaly Intelligence"
-    caption = (
-        f'{context.get("year", "-")} / {context.get("gp", "-")} / '
-        f'{context.get("driver", "-")} / model {model_name}'
-    )
+def cabecera(metadata: dict, thresholds: dict) -> None:
+    from src.dashboard import copy as txt
+    model_name = metadata.get("best_model_name") or thresholds.get("model_name") or "unknown"
     st.markdown(
         f"""
         <div class="f1-header">
-          <h1 class="f1-title">{title}</h1>
-          <div class="f1-caption">{caption}</div>
+          <h1 class="f1-title">{txt.TITULO}</h1>
+          <div class="f1-caption">{txt.SUBTITULO} · modelo activo: <span class="accent">{model_name}</span></div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+
+
+def kpis_hero(kpis: dict, metrics: pd.DataFrame, metadata: dict) -> None:
+    from src.dashboard import copy as txt
+    model_name = kpis.get("model_name", "unknown")
+    rmse = "-"
+    if not metrics.empty:
+        active = metrics.loc[metrics["model"] == model_name]
+        if not active.empty:
+            rmse = f"{float(active.iloc[0]['RMSE']):.3f}"
+
+    cols = st.columns(3)
+    items = [
+        (f"{kpis.get('total_samples', 0):,}", txt.KPI_VUELTAS),
+        (f"{kpis.get('anomaly_rate', 0.0):.2%}", txt.KPI_TASA),
+        (f"{model_name}  ·  RMSE {rmse}", txt.KPI_MODELO),
+    ]
+    for col, (value, label) in zip(cols, items):
+        with col:
+            st.markdown(
+                f'<div class="kpi-hero">{value}</div>'
+                f'<div class="kpi-hero-label">{label}</div>',
+                unsafe_allow_html=True,
+            )
+
+
+def panel_score(scores: pd.DataFrame, sample_in_lap: int | None, thresholds: dict) -> None:
+    """Panel de score de la muestra seleccionada. Reemplazado por gauge en fase 3."""
+    panel_anomalia(scores, sample_in_lap, thresholds)
+
+
+# Alias para compatibilidad
+def header(context: dict, metadata: dict, thresholds: dict) -> None:
+    cabecera(metadata, thresholds)
 
 
 def severity_badge(severity: str | None) -> str:
@@ -189,11 +217,8 @@ def panel_telemetria(
     thresholds: dict,
     telemetry_referencia: pd.DataFrame | None = None,
 ) -> None:
-    st.markdown(
-        '<div class="panel-title">Synchronized telemetry</div>', unsafe_allow_html=True
-    )
     if telemetry.empty:
-        empty_state("No telemetry found.", "Run the dataset build phase first.")
+        empty_state("No hay telemetría.", "Ejecuta la fase de construcción del dataset.")
         return
     st.plotly_chart(
         charts.crear_grafico_telemetria(
@@ -202,6 +227,43 @@ def panel_telemetria(
         use_container_width=True,
         config={"displayModeBar": False},
     )
+
+
+def panel_top_laps(
+    anomaly_by_lap: pd.DataFrame,
+    scores: pd.DataFrame,
+    context: dict,
+) -> None:
+    from src.dashboard.data import obtener_top_anomalous_laps
+
+    year = context.get("year")
+    gp = context.get("gp")
+    driver = context.get("driver")
+    top = obtener_top_anomalous_laps(anomaly_by_lap, year, gp, driver, n=10)
+    if top.empty:
+        empty_state("Sin vueltas anómalas", "Cambia los filtros.")
+        return
+
+    display = top.copy()
+    if "max_anomaly_score" in display.columns:
+        display["max_anomaly_score"] = display["max_anomaly_score"].round(3)
+
+    event = st.dataframe(
+        display,
+        use_container_width=True,
+        hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+    )
+    if event and event.selection and event.selection.rows:
+        idx = event.selection.rows[0]
+        selected_lap_uid = str(display.iloc[idx]["LapUID"])
+        st.session_state["lap_uid"] = selected_lap_uid
+        lap_scores = scores.loc[scores["LapUID"].astype(str) == selected_lap_uid]
+        if not lap_scores.empty and "SampleInLap" in lap_scores.columns:
+            top_sample = lap_scores.sort_values("anomaly_score", ascending=False).iloc[0]["SampleInLap"]
+            st.session_state["sample_in_lap"] = int(top_sample)
+        st.rerun()
 
 
 def _format_number(value) -> str:

@@ -100,6 +100,13 @@ class TestDashboardData(unittest.TestCase):
         kpis = data.calcular_kpis_globales(scores, {"threshold": 2.5}, {})
         self.assertEqual(kpis["total_anomalies"], 2)
         self.assertAlmostEqual(kpis["anomaly_rate"], 0.5)
+        self.assertEqual(kpis["total_samples"], 4)
+
+    def test_calcular_kpis_globales_incluye_total_samples_vacio(self):
+        from src.dashboard import data
+
+        kpis = data.calcular_kpis_globales(pd.DataFrame(), {}, {})
+        self.assertEqual(kpis["total_samples"], 0)
 
     def test_obtener_top_anomalous_laps_filtra_y_ordena(self):
         from src.dashboard import data

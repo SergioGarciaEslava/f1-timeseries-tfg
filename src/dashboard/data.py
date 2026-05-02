@@ -377,6 +377,7 @@ def calcular_kpis_globales(
     if scores.empty:
         return {
             "total_anomalies": 0,
+            "total_samples": 0,
             "anomaly_rate": 0.0,
             "model_name": metadata.get("best_model_name", "unknown"),
             "threshold": thresholds.get("threshold", 0.0),
@@ -389,6 +390,7 @@ def calcular_kpis_globales(
     rate = anomaly_count / total if total else 0.0
     return {
         "total_anomalies": anomaly_count,
+        "total_samples": total,
         "anomaly_rate": rate,
         "model_name": metadata.get("best_model_name")
         or thresholds.get("model_name", "unknown"),
