@@ -2,9 +2,20 @@
 
 ## Contexto del proyecto
 
-- TFG Python para predecir dinamica temporal de telemetria F1 con FastF1 y series a 1 Hz.
+- TFG Python: sistema de deteccion de anomalias en telemetria F1.
 - Target principal: `y_delta_d_1s`, distancia recorrida en el siguiente segundo.
-- Prioriza fases simples, artefactos reproducibles, trazabilidad y decisiones defendibles en memoria.
+- Stack: Python, FastF1, pandas, numpy, sklearn, TSFEL, Optuna, Streamlit.
+- Prioriza fases simples, artefactos reproducibles, trazabilidad y decisiones defendibles.
+- Base de conocimiento persistente: `/home/sergio/BDConocimiento/` es un vault de ingenieria de software global
+  con el TFG como caso practico principal. Todo aprendizaje, decision y diseno debe quedar en `03_wiki/`.
+  Nunca escribas notas wiki en el repo del TFG; siempre en BDConocimiento.
+- Cuando el objetivo sea aprender un concepto nuevo, el agente debe crear un notebook o mini-proyecto
+  con TODOs en `03_wiki/notebooks_aprendizaje/` usando la plantilla de `99_plantillas/notebook_aprendizaje.md`.
+- Usar la skill de explicacion tecnica guiada (`BDConocimiento/00_sistema/skill_explicacion_tecnica_guiada.md`)
+  para explicar conceptos tecnicos, estadisticos, de ML, series temporales, anomalias, drift, validacion
+  o arquitectura de pipeline. Priorizar intuicion antes que formalidad, analogias F1, y aterrizaje al proyecto.
+- Invocar skills del sistema cuando corresponda: brainstorming, writing-plans, test-driven-development,
+  systematic-debugging, verification-before-completion, requesting-code-review.
 
 ## Como colaborar
 

@@ -19,7 +19,8 @@ Construir un pipeline reproducible que:
 5. entrene y compare modelos baseline,
 6. optimice hiperparámetros con Optuna dentro del entrenamiento,
 7. detecte anomalías por residual y drift sobre la serie de scores,
-8. inspeccione visualmente vueltas anómalas frente a una vuelta de referencia.
+8. genere explicabilidad SHAP offline para el modelo activo,
+9. visualice anomalías, telemetría, métricas y SHAP en un dashboard Streamlit.
 
 ## Decisiones metodológicas fijas
 
@@ -45,10 +46,16 @@ Construir un pipeline reproducible que:
 ```text
 f1-timeseries-tfg/
 ├── main.py
+├── app.py
 ├── pyproject.toml
 ├── src/
-│   ├── config.py
 │   ├── utils.py
+│   ├── dashboard/
+│   │   ├── data.py
+│   │   ├── selectors.py
+│   │   ├── charts.py
+│   │   ├── components.py
+│   │   └── styles.py
 │   ├── data/
 │   │   ├── extraction.py
 │   │   ├── build_base.py
@@ -67,6 +74,7 @@ f1-timeseries-tfg/
 │       ├── hyperparameter_search.py
 │       ├── train_baseline.py
 │       ├── detect_anomalies.py
+│       ├── explain_model.py
 │       ├── evaluate_models.py
 │       └── inspect_anomalies.py
 ├── data/
@@ -93,8 +101,11 @@ flowchart TD
     E1 --> E2[Optuna]
     E2 --> E3[Train + test]
     E3 --> E4[Anomaly scoring + drift]
+    E4 --> G[Phase 7: src/train/explain_model.py]
     E3 --> F[Phase 6: src/train/evaluate_models.py]
     E4 --> H[Phase 8: src/train/inspect_anomalies.py]
+    E4 --> I[Dashboard: app.py]
+    G --> I
 ```
 
 `train_baseline.py` es el orquestador de entrenamiento. Dentro de esa fase se ejecutan CV, Optuna, entrenamiento final, evaluación en test y detección de anomalías si sus flags están activos. La lógica auxiliar vive en módulos específicos de `src/train/` para mantener separadas carga de datos, preprocesado, modelos, CV y búsqueda de hiperparámetros.
@@ -157,12 +168,22 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
   - Lee predicciones y métricas guardadas.
   - Genera tablas y gráficos offline de comparación.
 
+- `src/train/explain_model.py`
+  - Calcula SHAP offline para el mejor modelo persistido.
+  - Genera importancia global y explicaciones locales para top anomalías.
+  - No se ejecuta desde Streamlit.
+
 - `src/train/inspect_anomalies.py`
   - Lee `anomaly_scores.parquet` y `anomaly_by_lap.parquet`.
   - Selecciona las vueltas más anómalas.
   - Busca referencias contextuales.
   - Carga del parquet final solo las `LapUID` necesarias para dibujar.
   - Guarda plots y CSV de inspección.
+
+- `src/dashboard/`
+  - Lee artefactos ya generados y monta el dashboard Streamlit.
+  - Carga telemetría por `LapUID` desde `final_dataset.parquet` con filtro pyarrow y columnas mínimas.
+  - No entrena modelos, no recalcula anomalías y no calcula SHAP en runtime.
 
 - `main.py`
   - Orquesta fases con la instancia `config.pipeline`.
@@ -312,6 +333,8 @@ El umbral se calcula sobre residuos de train. Esa decisión evita usar informaci
   - `data/artifacts/test_predictions.parquet`
   - `data/artifacts/models/*.joblib`
   - `data/artifacts/models/linear_scaler.joblib`
+  - `data/artifacts/models/feature_columns.json`
+  - `data/artifacts/models/model_metadata.json`
 
 - Anomalías, ejecutadas dentro de Phase 5 si `train.run_anomaly_detection=True`:
   - `data/artifacts/anomaly/anomaly_scores.parquet`
@@ -322,11 +345,23 @@ El umbral se calcula sobre residuos de train. Esa decisión evita usar informaci
   - `data/artifacts/anomaly/anomaly_by_driver.parquet`
   - `data/artifacts/anomaly/anomaly_by_gp.parquet`
 
+  Los artefactos enriquecidos de anomalías añaden:
+  - en `anomaly_scores.parquet`: `prediction_error`, `absolute_error`, `severity`, `threshold`, `visual_warning_threshold`;
+  - en `anomaly_by_lap.parquet`: `max_severity`, `top_sample_in_lap`;
+  - en `thresholds.json`: `score_type`, `warning_quantile`, `visual_warning_threshold`.
+
 - Phase 6, evaluación offline:
   - `data/artifacts/evaluation/model_comparison.csv`
   - `data/artifacts/evaluation/metrics_barplot.png`
   - `data/artifacts/evaluation/real_vs_predicted.png`
   - `data/artifacts/evaluation/residuals_histogram.png`
+
+- Phase 7, explicabilidad SHAP:
+  - `data/artifacts/explainability/shap_local.parquet`
+  - `data/artifacts/explainability/shap_global.parquet`
+  - `data/artifacts/explainability/shap_summary.json`
+
+  SHAP se calcula solo para top anomalías y una muestra global de entrenamiento. No se calcula para todo el dataset.
 
 - Phase 8, inspección visual:
   - `data/artifacts/anomaly/plots/*_comparison.png`
@@ -353,6 +388,14 @@ Ejecuta tests:
 ```bash
 uv run python -m unittest
 ```
+
+Lanza el dashboard:
+
+```bash
+uv run streamlit run app.py
+```
+
+El dashboard consume los artefactos persistidos en `data/artifacts/` y `data/processed/final_dataset.parquet`. Si falta SHAP o los artefactos todavía no están enriquecidos, muestra estados vacíos o degradados; no fabrica datos.
 
 Formatea Python tocado:
 
@@ -441,6 +484,16 @@ anomaly_score = abs(y_true - y_hat)
 is_anomaly = anomaly_score > threshold
 ```
 
+En los artefactos enriquecidos, el error firmado se guarda como:
+
+```text
+prediction_error = y_hat - y_true
+absolute_error = abs(prediction_error)
+severity = normal | warning | high
+```
+
+`severity` es una categoría visual derivada de los umbrales. No es una etiqueta real de incidente.
+
 El threshold sale del cuantíl configurado sobre residuos de train:
 
 ```python
@@ -484,6 +537,25 @@ La salida ayuda a explicar dónde aparece el residual alto:
 - mapa del trazado si existen `X` e `Y`;
 - CSV con la referencia usada y el motivo del matching.
 
+## Dashboard Streamlit
+
+El dashboard se lanza fuera del pipeline:
+
+```bash
+uv run streamlit run app.py
+```
+
+Pantallas y paneles principales:
+
+- filtros por año, GP, piloto, vuelta y muestra anómala;
+- mapa del circuito con coordenadas reales `X`/`Y` y anomalías superpuestas;
+- panel de anomalía seleccionada con `y_true`, `y_hat`, error firmado, score y umbrales;
+- métricas del modelo activo y tabla de modelos;
+- SHAP local si existen artefactos de explicabilidad;
+- telemetría sincronizada (`Speed`, `Throttle`, `Brake`, `RPM`, `prediction_error`).
+
+La app lee `final_dataset.parquet` filtrando por `LapUID` y proyectando solo columnas necesarias. Si falta `data/artifacts/explainability/`, el panel SHAP muestra un estado vacío.
+
 ## Problemas de memoria resueltos
 
 - `build_base.py` y `build_final.py` escriben datasets grandes de forma incremental.
@@ -513,6 +585,9 @@ Estas medidas no hacen barato el pipeline completo. Hacen que sea ejecutable en 
 
 - No hay etiquetas reales de anomalía.
 - El score alto indica discrepancia con el modelo, no prueba por sí solo un fallo físico o un incidente.
+- La severidad (`normal`, `warning`, `high`) es una categoría visual derivada de cuantiles.
+- SHAP explica contribuciones al output del modelo, no causalidad física.
+- `shap_local.parquet` solo cubre las top anomalías configuradas, no todas las muestras.
 - El resultado depende del modelo y del subconjunto de vueltas usado para entrenar.
 - La validación sigue agrupada por vuelta, pero no modela todavía una separación temporal estricta por temporada o evento.
 - La inspección visual depende de encontrar una vuelta de referencia razonable.
