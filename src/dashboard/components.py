@@ -12,6 +12,16 @@ def aplicar_css(css: str) -> None:
     st.markdown(css, unsafe_allow_html=True)
 
 
+def tooltip_label(label: str, glossary_key: str) -> str:
+    """Label con icono ⓘ que muestra la definición del glosario al hacer hover."""
+    from src.dashboard import copy as txt
+    explanation = txt.GLOSARIO.get(glossary_key, "").replace('"', "&quot;")
+    return (
+        f'{label} <span title="{explanation}" '
+        f'class="accent" style="font-size:11px;cursor:help;">ⓘ</span>'
+    )
+
+
 def empty_state(title: str, detail: str) -> None:
     st.markdown(
         f'<div class="empty-state"><strong>{title}</strong><br>{detail}</div>',
@@ -45,8 +55,8 @@ def kpis_hero(kpis: dict, metrics: pd.DataFrame, metadata: dict) -> None:
     cols = st.columns(3)
     items = [
         (f"{kpis.get('total_samples', 0):,}", txt.KPI_VUELTAS),
-        (f"{kpis.get('anomaly_rate', 0.0):.2%}", txt.KPI_TASA),
-        (f"{model_name}  ·  RMSE {rmse}", txt.KPI_MODELO),
+        (f"{kpis.get('anomaly_rate', 0.0):.2%}", tooltip_label(txt.KPI_TASA, "anomaly_score")),
+        (f"{model_name}  ·  RMSE {rmse}", tooltip_label(txt.KPI_MODELO, "RMSE")),
     ]
     for col, (value, label) in zip(cols, items):
         with col:
@@ -92,9 +102,9 @@ def panel_score(scores: pd.DataFrame, sample_in_lap: int | None, thresholds: dic
     # 3 KPIs compactos: prediction_error, y_true, y_hat
     sub = st.columns(3)
     items = [
-        (_format_signed(row.get("prediction_error")), "prediction_error"),
-        (_format_number(row.get("y_true")), "y_true"),
-        (_format_number(row.get("y_hat")), "y_hat"),
+        (_format_signed(row.get("prediction_error")), tooltip_label("prediction_error", "prediction_error")),
+        (_format_number(row.get("y_true")), tooltip_label("y_true", "y_true")),
+        (_format_number(row.get("y_hat")), tooltip_label("y_hat", "y_hat")),
     ]
     for col, (value, label) in zip(sub, items):
         with col:
@@ -182,9 +192,9 @@ def panel_metricas(
 
     cols = st.columns(3)
     metric_values = [
-        ("RMSE", _format_number(row.get("RMSE"))),
-        ("MAE", _format_number(row.get("MAE"))),
-        ("Anomaly rate", f"{anomaly_rate:.2%}"),
+        (tooltip_label("RMSE", "RMSE"), _format_number(row.get("RMSE"))),
+        (tooltip_label("MAE", "MAE"), _format_number(row.get("MAE"))),
+        (tooltip_label("Tasa anomalías", "anomaly_score"), f"{anomaly_rate:.2%}"),
     ]
     for col, (label, value) in zip(cols, metric_values):
         with col:
@@ -196,26 +206,18 @@ def panel_metricas(
 
 
 def panel_explicabilidad(shap_values: pd.DataFrame, shap_summary: dict) -> None:
-    st.markdown(
-        '<div class="panel-title">SHAP local explanation</div>', unsafe_allow_html=True
-    )
+    from src.dashboard import copy as txt
     if not shap_summary:
-        empty_state(
-            "No SHAP artifacts found.",
-            "Run the explainability phase to inspect local feature contributions.",
-        )
+        empty_state(txt.EMPTY_NO_SHAP, "Ejecuta la fase de explicabilidad.")
         return
     if shap_summary.get("status") == "skipped":
         empty_state(
-            "SHAP was skipped.",
-            shap_summary.get("notes", "The active model was not supported."),
+            "SHAP omitido.",
+            shap_summary.get("notes", "El modelo activo no tiene soporte SHAP."),
         )
         return
     if shap_values.empty:
-        empty_state(
-            "No SHAP values stored for this sample.",
-            "Only the top anomalies are explained.",
-        )
+        empty_state(txt.EMPTY_NO_SHAP, txt.EMPTY_NO_SHAP_DETAIL)
         return
 
     top_features = (
@@ -224,7 +226,11 @@ def panel_explicabilidad(shap_values: pd.DataFrame, shap_summary: dict) -> None:
         .tolist()
     )
     if top_features:
-        st.caption("Mainly explained by " + ", ".join(top_features) + ".")
+        label = tooltip_label("Explicado principalmente por", "SHAP")
+        st.markdown(
+            f'<div class="section-caption">{label}: {", ".join(top_features)}.</div>',
+            unsafe_allow_html=True,
+        )
     st.plotly_chart(
         charts.crear_grafico_shap_local(shap_values), use_container_width=True
     )
