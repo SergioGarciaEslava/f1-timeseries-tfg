@@ -25,8 +25,9 @@ class TestDashboardCharts(unittest.TestCase):
         figure = charts.crear_mapa_circuito(telemetry, selected_sample=3)
 
         self.assertIsInstance(figure, go.Figure)
-        self.assertGreaterEqual(len(figure.data), 3)
-        self.assertEqual(figure.layout.height, 620)
+        self.assertEqual(figure.layout.height, 560)
+        # Base + heatmap + markers warning + markers high + seleccionada ≤ 5
+        self.assertLessEqual(len(figure.data), 5)
 
     def test_telemetry_chart_devuelve_figure(self):
         from src.dashboard import charts
@@ -111,6 +112,21 @@ class TestDashboardCharts(unittest.TestCase):
 
         self.assertIsInstance(figure, go.Figure)
         self.assertEqual(len(figure.data), 1)
+
+    def test_mapa_circuito_usa_pocos_traces(self):
+        from src.dashboard import charts
+
+        df = pd.DataFrame({
+            "X": list(range(20)), "Y": list(range(20)),
+            "SampleInLap": list(range(20)),
+            "Distance": list(range(20)),
+            "prediction_error": [0.1] * 20,
+            "anomaly_score": [0.1] * 20,
+            "severity": ["normal"] * 20,
+        })
+        fig = charts.crear_mapa_circuito(df)
+        # Base + heatmap = 2 traces, sin severity markers ni punto seleccionado
+        self.assertLessEqual(len(fig.data), 3)
 
     def test_telemetria_tiene_4_subplots(self):
         from src.dashboard import charts

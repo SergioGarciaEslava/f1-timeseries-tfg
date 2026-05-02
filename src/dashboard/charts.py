@@ -129,84 +129,87 @@ def crear_mapa_circuito(
 ) -> go.Figure:
     fig = go.Figure()
     if telemetry.empty or not {"X", "Y"} <= set(telemetry.columns):
-        return _aplicar_layout_base(fig, height=620)
+        return _aplicar_layout_base(fig, height=560)
 
     plot_data = telemetry.dropna(subset=["X", "Y"]).copy()
     if plot_data.empty:
-        return _aplicar_layout_base(fig, height=620)
+        return _aplicar_layout_base(fig, height=560)
 
-    # Segmentos coloreados por prediction_error
-    errors = plot_data["prediction_error"].abs()
-    min_err = errors.min()
-    max_err = errors.max()
+    # Trace base: línea gris de toda la vuelta
+    fig.add_trace(
+        go.Scatter(
+            x=plot_data["X"],
+            y=plot_data["Y"],
+            mode="lines",
+            line={"color": TOKENS["surface_3"], "width": 9},
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
 
-    n = len(plot_data)
-    segment_size = 3
-    for i in range(0, n - 1, segment_size):
-        end = min(i + segment_size + 1, n)
-        subset = plot_data.iloc[i:end]
-        mid_error = subset["prediction_error"].abs().mean()
-        color = _color_por_error(mid_error, min_err, max_err)
+    # Puntos coloreados por error absoluto (heatmap continuo)
+    if "prediction_error" in plot_data.columns:
+        errors = plot_data["prediction_error"].abs()
         fig.add_trace(
             go.Scatter(
-                x=subset["X"],
-                y=subset["Y"],
-                mode="lines",
-                line={"color": color, "width": 8},
-                hoverinfo="skip",
+                x=plot_data["X"],
+                y=plot_data["Y"],
+                mode="markers",
+                marker={
+                    "size": 5,
+                    "color": errors,
+                    "colorscale": [
+                        [0.0, TOKENS["ok"]],
+                        [0.5, TOKENS["warning"]],
+                        [1.0, TOKENS["danger"]],
+                    ],
+                    "showscale": True,
+                    "colorbar": {
+                        "title": {
+                            "text": "│error│",
+                            "font": {"color": TOKENS["text_muted"], "size": 11},
+                        },
+                        "tickfont": {"color": TOKENS["text_dim"], "size": 10},
+                        "thickness": 8,
+                        "len": 0.6,
+                        "outlinewidth": 0,
+                    },
+                },
+                hovertemplate="Error %{marker.color:.3f}<extra></extra>",
                 showlegend=False,
             )
         )
 
-    # Markers por severidad (warning / high)
-    for severity in ["warning", "high"]:
-        subset = plot_data.loc[plot_data.get("severity", "") == severity]
+    # Markers de severidad warning/high con tooltip
+    _severity_cols = {"SampleInLap", "Distance", "prediction_error", "anomaly_score", "severity"}
+    for severity, size, symbol in [("warning", 11, "circle-open"), ("high", 14, "circle")]:
+        subset = plot_data.loc[plot_data.get("severity", pd.Series(dtype=str)) == severity] \
+            if "severity" in plot_data.columns else pd.DataFrame()
         if subset.empty:
             continue
+        has_custom = _severity_cols <= set(subset.columns)
         fig.add_trace(
             go.Scatter(
                 x=subset["X"],
                 y=subset["Y"],
                 mode="markers",
                 marker={
-                    "size": 10 if severity == "warning" else 13,
+                    "size": size,
                     "color": SEVERITY_COLORS[severity],
-                    "line": {"color": TOKENS["bg"], "width": 2},
+                    "line": {"color": TOKENS["bg"], "width": 1.5},
+                    "symbol": symbol,
                 },
                 name=severity,
-                customdata=(
-                    subset[
-                        [
-                            "SampleInLap",
-                            "Distance",
-                            "prediction_error",
-                            "anomaly_score",
-                            "severity",
-                        ]
-                    ]
-                    .fillna("")
-                    .to_numpy()
-                    if {
-                        "SampleInLap",
-                        "Distance",
-                        "prediction_error",
-                        "anomaly_score",
-                        "severity",
-                    }
-                    <= set(subset.columns)
-                    else None
-                ),
+                customdata=subset[list(_severity_cols)].fillna("").to_numpy() if has_custom else None,
                 hovertemplate=(
-                    "Sample %{customdata[0]}<br>"
-                    "Distance %{customdata[1]}<br>"
-                    "Error %{customdata[2]}<br>"
-                    "Score %{customdata[3]}<br>"
+                    "Sample %{customdata[0]}<br>Distance %{customdata[1]}<br>"
+                    "Error %{customdata[2]}<br>Score %{customdata[3]}<br>"
                     "Severity %{customdata[4]}<extra></extra>"
-                ),
+                ) if has_custom else None,
             )
         )
 
-    # Punto seleccionado
+    # Punto seleccionado en rojo F1
     if selected_sample is not None and "SampleInLap" in plot_data.columns:
         selected = plot_data.loc[
             plot_data["SampleInLap"].astype(int) == int(selected_sample)
@@ -218,12 +221,11 @@ def crear_mapa_circuito(
                     y=selected["Y"],
                     mode="markers",
                     marker={
-                        "size": 18,
-                        "color": TOKENS["danger"],
-                        "line": {"color": TOKENS["text"], "width": 2},
-                        "opacity": 0.9,
+                        "size": 20,
+                        "color": TOKENS["accent"],
+                        "line": {"color": TOKENS["text"], "width": 2.5},
                     },
-                    name="Selected",
+                    name="Seleccionada",
                     hoverinfo="skip",
                 )
             )
@@ -234,8 +236,9 @@ def crear_mapa_circuito(
         dragmode=False,
         xaxis_fixedrange=True,
         yaxis_fixedrange=True,
+        legend={"font": {"color": TOKENS["text_muted"], "size": 11}, "bgcolor": "rgba(0,0,0,0)"},
     )
-    return _aplicar_layout_base(fig, height=620)
+    return _aplicar_layout_base(fig, height=560)
 
 
 def crear_grafico_telemetria(
