@@ -55,9 +55,9 @@ def _ejecutar_deteccion_anomalias(
     train_scores = np.abs(y_train.to_numpy() - y_hat_train)
 
     try:
-        threshold = _da.calcular_umbral(train_scores)
+        visual_warning_threshold, threshold = _da.calcular_umbrales(train_scores)
     except Exception as error:
-        print(f"No se pudo calcular el umbral: {error}")
+        print(f"No se pudieron calcular los umbrales: {error}")
         return
 
     try:
@@ -67,6 +67,7 @@ def _ejecutar_deteccion_anomalias(
             reference_columns=x_train.columns,
             training_columns=training_columns,
             threshold=threshold,
+            visual_warning_threshold=visual_warning_threshold,
         )
     except Exception as error:
         print(f"No se pudo puntuar el dataset: {error}")
@@ -77,14 +78,20 @@ def _ejecutar_deteccion_anomalias(
         _da.THRESHOLDS_FILE,
         {
             "model_name": model_name,
+            "score_type": config.anomaly.score_type,
+            "threshold_method": config.anomaly.threshold_method,
+            "threshold_quantile": float(config.anomaly.threshold_quantile),
+            "warning_quantile": float(config.anomaly.warning_quantile),
             "threshold": float(threshold),
-            "quantile": float(config.anomaly.threshold_quantile),
+            "visual_warning_threshold": float(visual_warning_threshold),
+            "source_split": "train",
             "scored_samples": int(summary.total_samples),
             "scored_years": sorted(summary.scored_years),
         },
     )
     print(f"Anomalias totales: {summary.total_anomalies} / {summary.total_samples}")
-    print(f"Umbral: {threshold:.6f}")
+    print(f"Umbral warning visual: {visual_warning_threshold:.6f}")
+    print(f"Umbral anomalia: {threshold:.6f}")
     print(f"Eventos de drift: {len(drift_events)}")
 
 
@@ -153,8 +160,8 @@ def ejecutar_entrenamiento() -> None:
 
     train_data = cargar_tabla_division(sampled_train_laps, training_columns)
     test_data = cargar_tabla_division(sampled_test_laps, training_columns)
-    
-    # IMPORTANTE: Guardamos una copia de train_data crudo antes de prepararlo 
+
+    # IMPORTANTE: Guardamos una copia de train_data crudo antes de prepararlo
     # para poder construir el contrato correctamente
     raw_train_data = train_data.copy()
 
@@ -176,14 +183,14 @@ def ejecutar_entrenamiento() -> None:
     )
     del train_data, test_data
     gc.collect()
-    
+
     print("Construyendo contrato del modelo...")
     contrato = construir_contrato_features(raw_train_data, x_train)
     contrato_file = config.paths.models_dir / "feature_columns.json"
     with open(contrato_file, "w") as f:
         json.dump(contrato, f, indent=2)
     print(f"Contrato de features guardado en: {contrato_file}")
-    
+
     del raw_train_data
     gc.collect()
 
@@ -222,7 +229,7 @@ def ejecutar_entrenamiento() -> None:
     print(metrics_df.to_string(index=False))
 
     best_model_name = str(metrics_df.iloc[0]["model"])
-    
+
     print(f"Guardando metadatos del mejor modelo: {best_model_name}")
     model_metadata = {
         "best_model_name": best_model_name,
@@ -233,9 +240,9 @@ def ejecutar_entrenamiento() -> None:
         "models": metrics_df.to_dict(orient="records"),
         "training_rows": len(x_train),
         "training_years": train_years if train_years else [],
-        "created_at": datetime.datetime.now().isoformat()
+        "created_at": datetime.datetime.now().isoformat(),
     }
-    
+
     metadata_file = config.paths.models_dir / "model_metadata.json"
     with open(metadata_file, "w") as f:
         json.dump(model_metadata, f, indent=2)

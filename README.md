@@ -293,6 +293,7 @@ anomaly.model_name
 anomaly.score_type
 anomaly.threshold_method
 anomaly.threshold_quantile
+anomaly.warning_quantile
 anomaly.score_batch_rows
 anomaly.score_write_rows
 anomaly.top_n
@@ -498,9 +499,10 @@ El threshold sale del cuantíl configurado sobre residuos de train:
 
 ```python
 anomaly.threshold_quantile = 0.99
+anomaly.warning_quantile = 0.95
 ```
 
-Con `0.99`, el sistema marca como anomalías las muestras cuyo residual supera el percentil 99 de train. Al aplicar ese corte sobre todo el dataset histórico, la tasa final no tiene por qué ser exactamente 1%.
+Con `0.99`, el sistema marca como anomalías las muestras cuyo residual supera el percentil 99 de train. `warning_quantile=0.95` crea un aviso visual previo para el dashboard. Al aplicar ese corte sobre todo el dataset histórico, la tasa final no tiene por qué ser exactamente 1%.
 
 ## Drift
 

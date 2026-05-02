@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from src.train import detect_anomalies
@@ -63,6 +64,90 @@ class DetectAnomaliesTests(unittest.TestCase):
         self.assertEqual(features.loc[0, "Driver_HAM"], 0)
         self.assertEqual(target.tolist(), [70.0])
         self.assertEqual(info.loc[0, "LapUID"], "lap_2025")
+
+    def test_clasificar_severidad_respeta_limites_inclusivos(self):
+        scores = np.array([0.9, 1.0, 1.5, 2.0, 2.1])
+
+        severity = detect_anomalies.clasificar_severidad(
+            scores,
+            visual_warning_threshold=1.0,
+            threshold=2.0,
+        )
+
+        self.assertEqual(
+            severity.tolist(),
+            ["normal", "normal", "warning", "warning", "high"],
+        )
+
+    def test_construir_resultados_puntuacion_anade_error_firmado_y_severidad(self):
+        score_info = pd.DataFrame(
+            {
+                "Year": [2025, 2025, 2025],
+                "GP": ["Spain", "Spain", "Spain"],
+                "Driver": ["ALO", "ALO", "ALO"],
+                "LapUID": ["lap_1", "lap_1", "lap_1"],
+                "LapNumber": [4, 4, 4],
+                "SampleInLap": [1, 2, 3],
+                "RowIndex": [10, 11, 12],
+            }
+        )
+        y_true = pd.Series([10.0, 10.0, 10.0])
+        y_hat = np.array([10.5, 8.4, 12.5])
+
+        result = detect_anomalies.construir_resultados_puntuacion(
+            score_info,
+            y_true,
+            y_hat,
+            visual_warning_threshold=1.0,
+            threshold=2.0,
+        )
+
+        np.testing.assert_allclose(
+            result["prediction_error"].to_numpy(), np.array([0.5, -1.6, 2.5])
+        )
+        np.testing.assert_allclose(
+            result["absolute_error"].to_numpy(), np.array([0.5, 1.6, 2.5])
+        )
+        np.testing.assert_allclose(
+            result["anomaly_score"].to_numpy(), np.array([0.5, 1.6, 2.5])
+        )
+        np.testing.assert_allclose(
+            result["residual"].to_numpy(), np.array([0.5, 1.6, 2.5])
+        )
+        self.assertEqual(result["severity"].tolist(), ["normal", "warning", "high"])
+        self.assertEqual(result["threshold"].tolist(), [2.0, 2.0, 2.0])
+        self.assertEqual(result["visual_warning_threshold"].tolist(), [1.0, 1.0, 1.0])
+
+    def test_resumen_por_vuelta_incluye_max_severity_y_top_sample_in_lap(self):
+        summary = detect_anomalies._ResumenPuntuacionAnomalias()
+        scores = pd.DataFrame(
+            {
+                "LapUID": ["lap_1", "lap_1", "lap_2"],
+                "Year": [2025, 2025, 2025],
+                "GP": ["Spain", "Spain", "Spain"],
+                "Driver": ["ALO", "ALO", "SAI"],
+                "LapNumber": [4, 4, 5],
+                "SampleInLap": [1, 2, 1],
+                "anomaly_score": [0.5, 3.0, 1.5],
+                "is_anomaly": [False, True, False],
+                "severity": ["normal", "high", "warning"],
+            }
+        )
+
+        summary.actualizar(scores)
+        result = summary._combinar_grupos(
+            summary.lap_partials,
+            ["LapUID", "Year", "GP", "Driver", "LapNumber"],
+            "max_anomaly_score",
+        )
+
+        lap_1 = result.loc[result["LapUID"] == "lap_1"].iloc[0]
+        lap_2 = result.loc[result["LapUID"] == "lap_2"].iloc[0]
+
+        self.assertEqual(lap_1["max_severity"], "high")
+        self.assertEqual(lap_1["top_sample_in_lap"], 2)
+        self.assertEqual(lap_2["max_severity"], "warning")
+        self.assertEqual(lap_2["top_sample_in_lap"], 1)
 
 
 if __name__ == "__main__":

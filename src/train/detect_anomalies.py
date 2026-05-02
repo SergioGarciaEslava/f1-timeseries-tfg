@@ -40,6 +40,8 @@ GP_SUMMARY_FILE = config.paths.anomaly_dir / "anomaly_by_gp.parquet"
 ANOMALY_SCORE_BATCH_ROWS = config.anomaly.score_batch_rows
 ANOMALY_SCORE_WRITE_ROWS = config.anomaly.score_write_rows
 SCORED_SPLIT_NAME = "scored"
+SEVERITY_RANK = {"normal": 0, "warning": 1, "high": 2}
+RANK_SEVERITY = {rank: severity for severity, rank in SEVERITY_RANK.items()}
 
 
 def _a_valor_json(value: Any) -> Any:
@@ -213,6 +215,29 @@ class _ResumenPuntuacionAnomalias:
             )
             .reset_index()
         )
+
+        if "LapUID" in group_columns and {"SampleInLap", "severity"} <= set(
+            scores.columns
+        ):
+            ranked_scores = scores.assign(
+                severity_rank=scores["severity"].map(SEVERITY_RANK).fillna(0)
+            )
+            top_rows = ranked_scores.loc[
+                ranked_scores.groupby(group_columns, dropna=False)[
+                    "anomaly_score"
+                ].idxmax()
+            ][group_columns + ["SampleInLap"]].rename(
+                columns={"SampleInLap": "top_sample_in_lap"}
+            )
+            max_severity = (
+                ranked_scores.groupby(group_columns, dropna=False)["severity_rank"]
+                .max()
+                .reset_index()
+            )
+            partial = partial.merge(top_rows, on=group_columns, how="left").merge(
+                max_severity, on=group_columns, how="left"
+            )
+
         partials.append(partial)
 
     def _combinar_grupos(
@@ -237,6 +262,27 @@ class _ResumenPuntuacionAnomalias:
             )
             .reset_index()
         )
+
+        if {"top_sample_in_lap", "severity_rank"} <= set(combined.columns):
+            top_rows = combined.loc[
+                combined.groupby(group_columns, dropna=False)[
+                    "max_anomaly_score"
+                ].idxmax()
+            ][group_columns + ["top_sample_in_lap"]]
+            max_severity = (
+                combined.groupby(group_columns, dropna=False)["severity_rank"]
+                .max()
+                .reset_index()
+            )
+            max_severity["max_severity"] = (
+                max_severity["severity_rank"].fillna(0).astype(int).map(RANK_SEVERITY)
+            )
+            summary = summary.merge(top_rows, on=group_columns, how="left").merge(
+                max_severity[group_columns + ["max_severity"]],
+                on=group_columns,
+                how="left",
+            )
+
         summary["mean_anomaly_score"] = summary["score_sum"] / summary["sample_count"]
         summary = summary.drop(columns=["score_sum"])
         summary["anomaly_rate"] = summary["anomaly_count"] / summary["sample_count"]
@@ -329,17 +375,60 @@ def construir_resultados_puntuacion(
     y_score: pd.Series,
     y_hat_score: np.ndarray,
     threshold: float,
+    visual_warning_threshold: float | None = None,
 ) -> pd.DataFrame:
     """Une metadatos, prediccion y score de anomalia para un lote."""
-    score_values = np.abs(y_score.to_numpy() - y_hat_score)
+    if visual_warning_threshold is None:
+        visual_warning_threshold = threshold
+
+    prediction_error = y_hat_score - y_score.to_numpy()
+    absolute_error = np.abs(prediction_error)
     results = score_info.copy()
     results["split"] = SCORED_SPLIT_NAME
     results["y_true"] = y_score.to_numpy()
     results["y_hat"] = y_hat_score
-    results["residual"] = score_values
-    results["anomaly_score"] = score_values
+    # El signo conserva la direccion del fallo: positivo significa que el modelo esperaba mas distancia.
+    results["prediction_error"] = prediction_error
+    results["absolute_error"] = absolute_error
+    results["residual"] = absolute_error
+    results["anomaly_score"] = absolute_error
+    results["threshold"] = float(threshold)
+    results["visual_warning_threshold"] = float(visual_warning_threshold)
     results["is_anomaly"] = results["anomaly_score"] > threshold
+    results["severity"] = clasificar_severidad(
+        results["anomaly_score"].to_numpy(),
+        visual_warning_threshold=float(visual_warning_threshold),
+        threshold=float(threshold),
+    )
     return ordenar_temporalmente(results)
+
+
+def clasificar_severidad(
+    score: np.ndarray,
+    visual_warning_threshold: float,
+    threshold: float,
+) -> np.ndarray:
+    """Clasifica scores en categorias visuales derivadas de umbrales."""
+    score_values = np.asarray(score, dtype=float)
+    severity = np.full(score_values.shape, "normal", dtype=object)
+    severity[score_values > visual_warning_threshold] = "warning"
+    severity[score_values > threshold] = "high"
+    return severity
+
+
+def calcular_umbrales(train_scores: np.ndarray) -> tuple[float, float]:
+    """Calcula umbral visual y umbral de anomalia sobre scores de train."""
+    if train_scores.size == 0:
+        raise ValueError("Cannot compute thresholds with empty train score array.")
+
+    warning_quantile = float(config.anomaly.warning_quantile)
+    if warning_quantile <= 0 or warning_quantile >= 1:
+        print("Invalid ANOMALY_WARNING_QUANTILE, falling back to 0.95.")
+        warning_quantile = 0.95
+
+    visual_warning_threshold = float(np.quantile(train_scores, warning_quantile))
+    threshold = calcular_umbral(train_scores)
+    return visual_warning_threshold, threshold
 
 
 def calcular_umbral(train_scores: np.ndarray) -> float:
@@ -505,8 +594,12 @@ def puntuar_dataset_completo(
     reference_columns: pd.Index,
     training_columns: list[str],
     threshold: float,
+    visual_warning_threshold: float | None = None,
 ) -> tuple[_ResumenPuntuacionAnomalias, list[dict[str, Any]]]:
     """Puntua todas las filas del dataset final por lotes y escribe el parquet."""
+    if visual_warning_threshold is None:
+        visual_warning_threshold = threshold
+
     writer = _EscritorParquetIncremental(ANOMALY_SCORES_FILE)
     summary = _ResumenPuntuacionAnomalias()
     detectors = construir_detectores_drift()
@@ -521,7 +614,11 @@ def puntuar_dataset_completo(
             )
             y_hat_score = predecir_features_modelo(model, x_score)
             score_results = construir_resultados_puntuacion(
-                score_info, y_score, y_hat_score, threshold
+                score_info,
+                y_score,
+                y_hat_score,
+                threshold=threshold,
+                visual_warning_threshold=visual_warning_threshold,
             )
 
             if detectors:
