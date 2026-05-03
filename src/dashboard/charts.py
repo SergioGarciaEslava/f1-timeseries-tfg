@@ -114,19 +114,19 @@ def crear_mapa_circuito(
     if plot_data.empty:
         return _aplicar_layout_base(fig, height=560)
 
-    # Trace base: línea gris de toda la vuelta
+    # Trace base: línea gris gruesa de toda la vuelta
     fig.add_trace(
         go.Scatter(
             x=plot_data["X"],
             y=plot_data["Y"],
             mode="lines",
-            line={"color": TOKENS["surface_3"], "width": 9},
+            line={"color": TOKENS["surface_3"], "width": 12},
             hoverinfo="skip",
             showlegend=False,
         )
     )
 
-    # Puntos coloreados por error absoluto (heatmap continuo)
+    # Puntos densos coloreados por error absoluto (heatmap continuo)
     if "prediction_error" in plot_data.columns:
         errors = plot_data["prediction_error"].abs()
         fig.add_trace(
@@ -135,13 +135,9 @@ def crear_mapa_circuito(
                 y=plot_data["Y"],
                 mode="markers",
                 marker={
-                    "size": 5,
+                    "size": 8,
                     "color": errors,
-                    "colorscale": [
-                        [0.0, TOKENS["ok"]],
-                        [0.5, TOKENS["warning"]],
-                        [1.0, TOKENS["danger"]],
-                    ],
+                    "colorscale": "YlOrRd",
                     "showscale": True,
                     "colorbar": {
                         "title": {
@@ -149,7 +145,7 @@ def crear_mapa_circuito(
                             "font": {"color": TOKENS["text_muted"], "size": 11},
                         },
                         "tickfont": {"color": TOKENS["text_dim"], "size": 10},
-                        "thickness": 8,
+                        "thickness": 10,
                         "len": 0.6,
                         "outlinewidth": 0,
                     },
@@ -158,6 +154,28 @@ def crear_mapa_circuito(
                 showlegend=False,
             )
         )
+
+    # Añadir un marcador START/FINISH (Muestra 0 o minima)
+    min_idx = plot_data.index.min()
+    start_row = plot_data.loc[min_idx]
+    fig.add_trace(
+        go.Scatter(
+            x=[start_row["X"]],
+            y=[start_row["Y"]],
+            mode="markers+text",
+            marker={
+                "symbol": "diamond",
+                "size": 16,
+                "color": "white",
+                "line": {"color": "black", "width": 2},
+            },
+            text=["START / FINISH"],
+            textposition="top right",
+            textfont={"color": "white", "size": 14, "weight": "bold"},
+            name="S/F Line",
+            hoverinfo="skip",
+        )
+    )
 
     # Markers de severidad warning/high con tooltip
     _severity_cols = {

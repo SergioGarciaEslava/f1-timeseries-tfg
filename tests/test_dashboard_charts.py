@@ -26,8 +26,8 @@ class TestDashboardCharts(unittest.TestCase):
 
         self.assertIsInstance(figure, go.Figure)
         self.assertEqual(figure.layout.height, 560)
-        # Base + heatmap + markers warning + markers high + seleccionada ≤ 5
-        self.assertLessEqual(len(figure.data), 5)
+        # Base + heatmap + s/f line + markers warning + markers high + seleccionada <= 6
+        self.assertLessEqual(len(figure.data), 6)
 
     def test_telemetry_chart_devuelve_figure(self):
         from src.dashboard import charts
