@@ -65,7 +65,7 @@ def construir_datos_finales_vuelta(
 def construir_dataset_final() -> Path | None:
     """Construye el dataset final y lo guarda por bloques en parquet."""
     imprimir_fase("PHASE 4 - BUILD FINAL DATASET")
-    print(f"flow_version: {config.FLOW_VERSION}")
+    print(f"flow_version: {config.pipeline.flow_version}")
     print(
         f"Parametros: window_seconds={config.tsfel.window_seconds} | "
         f"step={config.tsfel.step} | sample_rate_hz={config.signal.sample_rate_hz}"

@@ -117,8 +117,7 @@ flowchart TD
 | Fichero | Responsabilidad |
 |---|---|
 | `extraction.py` | Fase 1. Carga sesiones FastF1, resamplea telemetría a 1 Hz y persiste raw parquet por piloto. |
-| `laps.py` | Reglas a nivel de vuelta (`es_vuelta_limpia`). |
-| `cleaning.py` | Normalización de tipos/valores faltantes y merge meteorológico. |
+| `cleaning.py` | Normalización de tipos/valores faltantes, reglas de vuelta limpia (`es_vuelta_limpia`) y merge meteorológico. |
 | `features.py` | Target (`y_delta_d_1s`), variables físicas, rolling y extracción TSFEL. |
 | `build_base.py` | Fase 2. Construye el dataset base (target + físicas + rolling) por bloques. |
 | `feature_selection.py` | Fase 3. Selecciona variables TSFEL con mutual information + filtro de correlación. |
@@ -128,7 +127,7 @@ flowchart TD
 
 ### `flow_version`
 
-`FLOW_VERSION = "1.0.0"` vive en `src/config.py`. Se incluye en los JSONs de resumen para que cada artefacto sea trazable a una versión metodológica concreta.
+`flow_version` vive en `config.pipeline` (`src/config/config.py`). Se incluye en los JSONs de resumen para que cada artefacto sea trazable a una versión metodológica concreta.
 
 Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventanas, criterios de limpieza o política de selección de features.
 
@@ -205,6 +204,7 @@ Toda la configuración vive en `src/config.py`.
 - `paths.models_dir`
 - `paths.evaluation_dir`
 - `paths.anomaly_dir`
+- `paths.explainability_dir`
 
 ### Fases globales
 
@@ -591,9 +591,11 @@ Estas medidas no hacen barato el pipeline completo. Hacen que sea ejecutable en 
 - SHAP explica contribuciones al output del modelo, no causalidad física.
 - `shap_local.parquet` solo cubre las top anomalías configuradas, no todas las muestras.
 - El resultado depende del modelo y del subconjunto de vueltas usado para entrenar.
-- La validación sigue agrupada por vuelta, pero no modela todavía una separación temporal estricta por temporada o evento.
+- La validación sigue agrupada por vuelta (`LapUID`), pero el split usa `train_test_split(shuffle=True)`: vueltas de 2025 pueden quedar en train y vueltas de 2021 en test. No simula "predecir carreras futuras a partir de pasadas", solo "predecir vueltas no vistas". Una separación temporal estricta queda como mejora futura.
 - La inspección visual depende de encontrar una vuelta de referencia razonable.
+- El umbral de anomalía es global: se calcula como cuantil 0.99 sobre los residuos de train sin diferenciar contexto. En zonas de baja velocidad el error absoluto es naturalmente menor, así que el threshold único sobre-flaggea anomalías en secciones complejas (curvas, frenadas) e infra-flaggealas en secciones simples (rectas largas).
 - KSWIN y PageHinkley están disponibles como configuración, pero no están calibrados.
+- ADWIN se ejecuta sobre un stream ordenado por `Year, GP, Driver, LapUID, SampleInLap`. Cada frontera de contexto introduce un cambio de distribución que el detector marca como drift. `drift_events.json` debe interpretarse como mezcla de cambios de contexto y posible drift, no como concept drift puro.
 
 ## Siguientes pasos
 

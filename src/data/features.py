@@ -68,16 +68,7 @@ def anadir_variables_ventana_movil(
     sample_rate_hz: int,
     window_seconds: int,
 ) -> pd.DataFrame:
-    """Anade estadisticos rolling para resumir el contexto reciente.
-
-    Recibe:
-        lap_data: DataFrame con las muestras de una vuelta.
-        sample_rate_hz: Frecuencia de muestreo expresada en hercios.
-        window_seconds: Tamano de la ventana temporal en segundos.
-
-    Devuelve:
-        Un `DataFrame` con el resultado de la operacion.
-    """
+    """min_periods=1 para evitar perder las primeras muestras de la vuelta; sin drop para conservar el indice original."""
     data_with_rolling = lap_data.copy()
     window_size = int(sample_rate_hz * window_seconds)
 
@@ -265,5 +256,9 @@ def extraer_variables_tsfel_por_vuelta(
     aligned_index = lap_data.index[
         window_size - 1 : window_size - 1 + step_size * len(tsfel_data) : step_size
     ]
+    assert len(aligned_index) == len(tsfel_data), (
+        "Alineamiento TSFEL truncado: revisar window_size/step_size "
+        f"(esperado {len(tsfel_data)}, obtenido {len(aligned_index)})."
+    )
     tsfel_data.index = aligned_index
     return filtrar_columnas_tsfel_seleccionadas(tsfel_data, selected_features)

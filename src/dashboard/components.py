@@ -132,57 +132,11 @@ def panel_score(
             )
 
 
-# Alias para compatibilidad
-def header(context: dict, metadata: dict, thresholds: dict) -> None:
-    cabecera(metadata, thresholds)
-
-
 def severity_badge(severity: str | None) -> str:
     value = str(severity or "normal").lower()
     if value not in {"normal", "warning", "high"}:
         value = "normal"
     return f'<span class="badge badge-{value}">{value}</span>'
-
-
-def panel_anomalia(
-    scores: pd.DataFrame, sample_in_lap: int | None, thresholds: dict
-) -> None:
-    st.markdown(
-        '<div class="panel-title">Selected anomaly</div>', unsafe_allow_html=True
-    )
-    if scores.empty or sample_in_lap is None:
-        empty_state("No anomaly selected.", "Select a lap and sample in the sidebar.")
-        return
-
-    selected = scores.loc[scores["SampleInLap"].astype(int) == int(sample_in_lap)]
-    if selected.empty:
-        empty_state("No score found.", "The selected sample has no anomaly score.")
-        return
-
-    row = selected.iloc[0]
-    threshold = row.get("threshold")
-    if pd.isna(threshold):
-        threshold = thresholds.get("threshold")
-    warning = row.get("visual_warning_threshold")
-    if pd.isna(warning):
-        warning = thresholds.get("visual_warning_threshold")
-
-    values = [
-        ("Sample", row.get("SampleInLap")),
-        ("Distance", _format_number(row.get("Distance"))),
-        ("Severity", severity_badge(row.get("severity"))),
-        ("Actual next-second distance", _format_number(row.get("y_true"))),
-        ("Predicted next-second distance", _format_number(row.get("y_hat"))),
-        ("Prediction error", _format_signed(row.get("prediction_error"))),
-        ("Absolute score", _format_number(row.get("anomaly_score"))),
-        ("Threshold", _format_number(threshold)),
-        ("Visual warning threshold", _format_number(warning)),
-    ]
-    for label, value in values:
-        st.markdown(
-            f'<div class="row-kv"><span>{label}</span><span>{value}</span></div>',
-            unsafe_allow_html=True,
-        )
 
 
 def panel_metricas(

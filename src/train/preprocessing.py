@@ -92,18 +92,16 @@ def construir_contrato_features(
 ) -> dict[str, Any]:
     """Extrae metadatos de la matriz OHE para replicarla en inferencia (contrato)."""
     drop_cols = ["LapUID", config.train.target_column]
-    
-    # IMPORTANTE: No excluimos DROP_COLUMNS de training_columns porque 
+
+    # IMPORTANTE: No excluimos DROP_COLUMNS de training_columns porque
     # preparar_variables() tampoco las excluye (a menos que se hayan quitado en el dataset base).
     # Las columnas de entrenamiento deben ser exactamente las que recibe el df crudo,
     # restando solo las que explícitamente se dropean en preparar_variables.
-    training_columns = [
-        col for col in train_data.columns if col not in drop_cols
-    ]
-    
+    training_columns = [col for col in train_data.columns if col not in drop_cols]
+
     use_cat = [col for col in CATEGORICAL_COLUMNS if col in train_data.columns]
     categorical_categories = {}
-    
+
     for col in use_cat:
         vals = train_data[col].astype("string").fillna("Unknown")
         categorical_categories[col] = pd.Index(vals.unique()).tolist()
@@ -125,21 +123,21 @@ def reconstruir_matriz_features(
 ) -> pd.DataFrame:
     """Aplica el contrato a datos crudos para forzar la matriz OHE exacta del train."""
     df = normalizar_tabla(raw.copy())
-    
+
     # 1. Filtramos columnas usando la lista original antes del get_dummies
     df = df[[col for col in contrato["training_columns"] if col in df.columns]]
-    
+
     # 2. Aplicamos categoricas forzando las categorias exactas del contrato
     for col in contrato["categorical_columns"]:
         if col in df.columns:
             vals = df[col].astype("string").fillna("Unknown")
             cats = contrato["categorical_categories"][col]
             df[col] = pd.Categorical(vals, categories=cats)
-            
+
     # 3. get_dummies
     df_encoded = pd.get_dummies(
         df, columns=contrato["categorical_columns"], drop_first=False, dtype=np.int8
     )
-    
+
     # 4. Forzamos el orden y columnas exactas. Las nuevas se ignoran, las ausentes -> 0.
     return df_encoded.reindex(columns=contrato["encoded_feature_order"], fill_value=0)

@@ -19,7 +19,7 @@ def construir_meta(phase: str, scopes: list[str]) -> dict[str, Any]:
         snapshot[scope] = _serializable(asdict(instance))
 
     return {
-        "flow_version": config.FLOW_VERSION,
+        "flow_version": config.pipeline.flow_version,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "phase": phase,
         "config_snapshot": snapshot,

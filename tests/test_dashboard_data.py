@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pandas as pd
 
@@ -12,14 +13,20 @@ class TestDashboardData(unittest.TestCase):
         from src.dashboard import data
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            paths = data.DashboardPaths(root=Path(tmpdir))
+            tmp_path = Path(tmpdir)
+            mock_paths = mock.MagicMock()
+            mock_paths.anomaly_dir = tmp_path
+            mock_paths.artifacts_dir = tmp_path
+            mock_paths.models_dir = tmp_path
+            mock_paths.explainability_dir = tmp_path
 
-            anomaly_scores = data.cargar_anomaly_scores(paths)
-            anomaly_by_lap = data.cargar_anomaly_by_lap(paths)
-            thresholds = data.cargar_thresholds(paths)
-            metrics = data.cargar_model_metrics(paths)
-            metadata = data.cargar_model_metadata(paths)
-            shap_summary = data.cargar_shap_summary(paths)
+            with mock.patch.object(data.config, "paths", mock_paths):
+                anomaly_scores = data.cargar_anomaly_scores()
+                anomaly_by_lap = data.cargar_anomaly_by_lap()
+                thresholds = data.cargar_thresholds()
+                metrics = data.cargar_model_metrics()
+                metadata = data.cargar_model_metadata()
+                shap_summary = data.cargar_shap_summary()
 
         self.assertTrue(anomaly_scores.empty)
         self.assertIn("LapUID", anomaly_scores.columns)

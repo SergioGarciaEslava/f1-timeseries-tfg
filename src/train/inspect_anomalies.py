@@ -6,18 +6,9 @@ import matplotlib
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from pathlib import Path
-import sys
 
-try:
-    from src.config import config
-    from src.utils import asegurar_directorios, imprimir_fase, crear_nombre_seguro
-except ModuleNotFoundError:
-    project_root = Path(__file__).resolve().parents[1]
-    if str(project_root) not in sys.path:
-        sys.path.insert(0, str(project_root))
-    from src.config import config
-    from src.utils import asegurar_directorios, imprimir_fase, crear_nombre_seguro
+from src.config import config
+from src.utils import asegurar_directorios, imprimir_fase, crear_nombre_seguro
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt

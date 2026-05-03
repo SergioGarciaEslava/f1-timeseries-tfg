@@ -9,7 +9,9 @@ from src.dashboard import copy as txt
 from src.dashboard.data import seleccionar_vuelta_por_defecto
 
 
-def _selectbox(container, label: str, options: list, key: str, help_text: str | None = None):
+def _selectbox(
+    container, label: str, options: list, key: str, help_text: str | None = None
+):
     if not options:
         return None
     previous = st.session_state.get(key)
@@ -20,7 +22,13 @@ def _selectbox(container, label: str, options: list, key: str, help_text: str | 
 def filtros_horizontales(anomaly_by_lap: pd.DataFrame, scores: pd.DataFrame) -> dict:
     """Renderiza 5 selectboxes en fila horizontal y devuelve el contexto seleccionado."""
     if anomaly_by_lap.empty:
-        return {"year": None, "gp": None, "driver": None, "lap_uid": None, "sample_in_lap": None}
+        return {
+            "year": None,
+            "gp": None,
+            "driver": None,
+            "lap_uid": None,
+            "sample_in_lap": None,
+        }
 
     default_lap_uid = seleccionar_vuelta_por_defecto(anomaly_by_lap)
     st.session_state.setdefault("lap_uid", default_lap_uid)
@@ -29,7 +37,9 @@ def filtros_horizontales(anomaly_by_lap: pd.DataFrame, scores: pd.DataFrame) -> 
 
     years = sorted(anomaly_by_lap["Year"].dropna().unique().tolist())
     year = _selectbox(c1, txt.FILTRO_YEAR, years, "year")
-    filtered = anomaly_by_lap.loc[anomaly_by_lap["Year"] == year] if year else anomaly_by_lap
+    filtered = (
+        anomaly_by_lap.loc[anomaly_by_lap["Year"] == year] if year else anomaly_by_lap
+    )
 
     gps = sorted(filtered["GP"].dropna().unique().tolist())
     gp = _selectbox(c2, txt.FILTRO_GP, gps, "gp")
@@ -46,9 +56,17 @@ def filtros_horizontales(anomaly_by_lap: pd.DataFrame, scores: pd.DataFrame) -> 
     }
     lap_uid = _selectbox(c4, txt.FILTRO_LAP, list(lap_labels.keys()), "lap_uid")
 
-    lap_scores = scores.loc[scores["LapUID"].astype(str) == str(lap_uid)].copy() if lap_uid else pd.DataFrame()
+    lap_scores = (
+        scores.loc[scores["LapUID"].astype(str) == str(lap_uid)].copy()
+        if lap_uid
+        else pd.DataFrame()
+    )
     lap_scores = lap_scores.sort_values("anomaly_score", ascending=False)
-    sample_options = lap_scores["SampleInLap"].dropna().astype(int).tolist() if not lap_scores.empty else []
+    sample_options = (
+        lap_scores["SampleInLap"].dropna().astype(int).tolist()
+        if not lap_scores.empty
+        else []
+    )
     sample_in_lap = _selectbox(
         c5,
         txt.FILTRO_ANOMALIA,
@@ -64,7 +82,3 @@ def filtros_horizontales(anomaly_by_lap: pd.DataFrame, scores: pd.DataFrame) -> 
         "lap_uid": lap_uid,
         "sample_in_lap": sample_in_lap,
     }
-
-
-# Alias para compatibilidad con imports existentes
-seleccionar_contexto = filtros_horizontales

@@ -1,7 +1,5 @@
 """Estilos y tokens compartidos del dashboard."""
 
-SEVERITY_ORDER = {"normal": 0, "warning": 1, "high": 2}
-
 TOKENS = {
     "bg": "#0D0C0B",
     "surface": "#151412",
@@ -174,41 +172,6 @@ def css() -> str:
       margin: 1rem 0 0.4rem 0;
       border-bottom: 1px solid var(--border);
       padding-bottom: 0.3rem;
-    }}
-    .sector-bar-container {{
-      display: flex;
-      height: 22px;
-      border-radius: 4px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-      margin-top: 0.5rem;
-      position: relative;
-    }}
-    .sector-bar-segment {{
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 10px;
-      color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 1px;
-      border-right: 1px solid var(--border);
-    }}
-    .sector-bar-segment:last-child {{
-      border-right: none;
-    }}
-    .sector-bar-segment.active {{
-      background: var(--surface-3);
-      color: var(--text);
-    }}
-    .sector-indicator {{
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      width: 2px;
-      background: var(--danger);
-      transform: translateX(-50%);
     }}
     .kpi-hero {{
       color: var(--text);

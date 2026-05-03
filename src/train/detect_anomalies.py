@@ -45,14 +45,6 @@ RANK_SEVERITY = {rank: severity for severity, rank in SEVERITY_RANK.items()}
 
 
 def _a_valor_json(value: Any) -> Any:
-    """Convierte escalares de numpy y pandas a valores compatibles con JSON.
-
-    Recibe:
-        value: Valor que se quiere convertir a un formato JSON seguro.
-
-    Devuelve:
-        El valor calculado por la funcion.
-    """
     if isinstance(value, (np.integer,)):
         return int(value)
     if isinstance(value, (np.floating,)):
@@ -66,15 +58,6 @@ def _a_valor_json(value: Any) -> Any:
 
 
 def _guardar_json(path: Path, payload: Any) -> None:
-    """Escribe un JSON con una indentacion legible.
-
-    Recibe:
-        path: Ruta del fichero que se quiere escribir o leer.
-        payload: Contenido que se quiere guardar en formato JSON.
-
-    Devuelve:
-        No devuelve ningun valor.
-    """
     with open(path, "w", encoding="utf-8") as file:
         json.dump(payload, file, indent=2, ensure_ascii=False)
 
@@ -408,7 +391,7 @@ def clasificar_severidad(
     visual_warning_threshold: float,
     threshold: float,
 ) -> np.ndarray:
-    """Clasifica scores en categorias visuales derivadas de umbrales."""
+    """Mapea scores a normal/warning/high segun los cuantiles: warning > visual_warning_threshold, high > threshold."""
     score_values = np.asarray(score, dtype=float)
     severity = np.full(score_values.shape, "normal", dtype=object)
     severity[score_values > visual_warning_threshold] = "warning"
@@ -432,14 +415,7 @@ def calcular_umbrales(train_scores: np.ndarray) -> tuple[float, float]:
 
 
 def calcular_umbral(train_scores: np.ndarray) -> float:
-    """Calcula el umbral de anomalias con la regla configurada.
-
-    Recibe:
-        train_scores: Array de puntuaciones o residuos del entrenamiento.
-
-    Devuelve:
-        Un valor numerico con el resultado.
-    """
+    """El cuantil umbral se calcula solo sobre train para no contaminarlo con el sesgo de test."""
     if train_scores.size == 0:
         raise ValueError("Cannot compute threshold with empty train score array.")
 
@@ -472,14 +448,7 @@ def ordenar_temporalmente(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def construir_detectores_drift() -> dict[str, Any]:
-    """Construye los detectores de drift configurados.
-
-    Recibe:
-        Nada. La funcion usa la configuracion global o el estado del modulo si lo necesita.
-
-    Devuelve:
-        Un diccionario con los datos generados.
-    """
+    """KSWIN y PageHinkley quedan tras flag porque no estan calibrados; ADWIN se activa por defecto."""
     detector_builders: list[tuple[bool, str, Any]] = []
     detector_builders.append(
         (
@@ -596,7 +565,8 @@ def puntuar_dataset_completo(
     threshold: float,
     visual_warning_threshold: float | None = None,
 ) -> tuple[_ResumenPuntuacionAnomalias, list[dict[str, Any]]]:
-    """Puntua todas las filas del dataset final por lotes y escribe el parquet."""
+    """Puntua todo el dataset (train + test) por lotes para que el dashboard
+    pueda filtrar por split sin recarga."""
     if visual_warning_threshold is None:
         visual_warning_threshold = threshold
 

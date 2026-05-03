@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -12,36 +11,7 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 
 from src.config import config
-
-
-@dataclass(frozen=True)
-class DashboardPaths:
-    """Rutas de artefactos que consume el dashboard."""
-
-    root: Path = config.paths.project_root
-
-    @property
-    def artifacts_dir(self) -> Path:
-        return self.root / "data" / "artifacts"
-
-    @property
-    def anomaly_dir(self) -> Path:
-        return self.artifacts_dir / "anomaly"
-
-    @property
-    def explainability_dir(self) -> Path:
-        return self.artifacts_dir / "explainability"
-
-    @property
-    def models_dir(self) -> Path:
-        return self.artifacts_dir / "models"
-
-    @property
-    def processed_dir(self) -> Path:
-        return self.root / "data" / "processed"
-
-
-DEFAULT_PATHS = DashboardPaths()
+from src.train.detect_anomalies import SEVERITY_RANK
 
 ANOMALY_SCORE_COLUMNS = [
     "Year",
@@ -116,16 +86,12 @@ def _leer_json(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _empty(columns: list[str]) -> pd.DataFrame:
-    return pd.DataFrame(columns=columns)
-
-
 def normalizar_anomaly_scores(
     scores: pd.DataFrame, thresholds: dict[str, Any] | None = None
 ) -> pd.DataFrame:
     """Asegura el contrato nuevo aunque se lean artefactos antiguos."""
     if scores.empty:
-        return _empty(ANOMALY_SCORE_COLUMNS)
+        return pd.DataFrame(columns=ANOMALY_SCORE_COLUMNS)
 
     result = scores.copy()
     thresholds = thresholds or {}
@@ -177,14 +143,13 @@ def normalizar_anomaly_scores(
 def normalizar_anomaly_by_lap(laps: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
     """Asegura columnas de resumen por vuelta para selectores y ordenacion."""
     if laps.empty:
-        return _empty(ANOMALY_BY_LAP_COLUMNS)
+        return pd.DataFrame(columns=ANOMALY_BY_LAP_COLUMNS)
 
     result = laps.copy()
     if "max_severity" not in result.columns:
         if not scores.empty and {"LapUID", "severity"} <= set(scores.columns):
-            severity_rank = {"normal": 0, "warning": 1, "high": 2}
             severity_by_lap = (
-                scores.assign(_rank=scores["severity"].map(severity_rank).fillna(0))
+                scores.assign(_rank=scores["severity"].map(SEVERITY_RANK).fillna(0))
                 .sort_values(["LapUID", "_rank"])
                 .groupby("LapUID")["severity"]
                 .last()
@@ -213,28 +178,28 @@ def normalizar_anomaly_by_lap(laps: pd.DataFrame, scores: pd.DataFrame) -> pd.Da
     return result[ANOMALY_BY_LAP_COLUMNS]
 
 
-def cargar_thresholds(paths: DashboardPaths = DEFAULT_PATHS) -> dict[str, Any]:
-    return _leer_json(paths.anomaly_dir / "thresholds.json")
+def cargar_thresholds() -> dict[str, Any]:
+    return _leer_json(config.paths.anomaly_dir / "thresholds.json")
 
 
-def cargar_anomaly_scores(paths: DashboardPaths = DEFAULT_PATHS) -> pd.DataFrame:
-    scores = _leer_parquet(paths.anomaly_dir / "anomaly_scores.parquet")
-    return normalizar_anomaly_scores(scores, cargar_thresholds(paths))
+def cargar_anomaly_scores() -> pd.DataFrame:
+    scores = _leer_parquet(config.paths.anomaly_dir / "anomaly_scores.parquet")
+    return normalizar_anomaly_scores(scores, cargar_thresholds())
 
 
-def cargar_anomaly_by_lap(paths: DashboardPaths = DEFAULT_PATHS) -> pd.DataFrame:
-    scores = cargar_anomaly_scores(paths)
-    laps = _leer_parquet(paths.anomaly_dir / "anomaly_by_lap.parquet")
+def cargar_anomaly_by_lap() -> pd.DataFrame:
+    scores = cargar_anomaly_scores()
+    laps = _leer_parquet(config.paths.anomaly_dir / "anomaly_by_lap.parquet")
     return normalizar_anomaly_by_lap(laps, scores)
 
 
-def cargar_top_anomalous_samples(paths: DashboardPaths = DEFAULT_PATHS) -> pd.DataFrame:
-    samples = _leer_parquet(paths.anomaly_dir / "top_anomalous_samples.parquet")
-    return normalizar_anomaly_scores(samples, cargar_thresholds(paths))
+def cargar_top_anomalous_samples() -> pd.DataFrame:
+    samples = _leer_parquet(config.paths.anomaly_dir / "top_anomalous_samples.parquet")
+    return normalizar_anomaly_scores(samples, cargar_thresholds())
 
 
-def cargar_model_metrics(paths: DashboardPaths = DEFAULT_PATHS) -> pd.DataFrame:
-    path = paths.artifacts_dir / "model_results.csv"
+def cargar_model_metrics() -> pd.DataFrame:
+    path = config.paths.artifacts_dir / "model_results.csv"
     if not path.exists():
         return pd.DataFrame(columns=["model", "MAE", "MSE", "RMSE", "R2"])
     try:
@@ -243,22 +208,20 @@ def cargar_model_metrics(paths: DashboardPaths = DEFAULT_PATHS) -> pd.DataFrame:
         return pd.DataFrame(columns=["model", "MAE", "MSE", "RMSE", "R2"])
 
 
-def cargar_model_metadata(paths: DashboardPaths = DEFAULT_PATHS) -> dict[str, Any]:
-    return _leer_json(paths.models_dir / "model_metadata.json")
+def cargar_model_metadata() -> dict[str, Any]:
+    return _leer_json(config.paths.models_dir / "model_metadata.json")
 
 
-def cargar_shap_summary(paths: DashboardPaths = DEFAULT_PATHS) -> dict[str, Any]:
-    return _leer_json(paths.explainability_dir / "shap_summary.json")
+def cargar_shap_summary() -> dict[str, Any]:
+    return _leer_json(config.paths.explainability_dir / "shap_summary.json")
 
 
-def cargar_shap_global(paths: DashboardPaths = DEFAULT_PATHS) -> pd.DataFrame:
-    return _leer_parquet(paths.explainability_dir / "shap_global.parquet")
+def cargar_shap_global() -> pd.DataFrame:
+    return _leer_parquet(config.paths.explainability_dir / "shap_global.parquet")
 
 
-def cargar_shap_local(
-    lap_uid: str, sample_in_lap: int, paths: DashboardPaths = DEFAULT_PATHS
-) -> pd.DataFrame:
-    shap_local = _leer_parquet(paths.explainability_dir / "shap_local.parquet")
+def cargar_shap_local(lap_uid: str, sample_in_lap: int) -> pd.DataFrame:
+    shap_local = _leer_parquet(config.paths.explainability_dir / "shap_local.parquet")
     if shap_local.empty:
         return pd.DataFrame()
     mask = (shap_local["LapUID"].astype(str) == str(lap_uid)) & (
@@ -268,9 +231,9 @@ def cargar_shap_local(
 
 
 def cargar_telemetria_vuelta(
-    lap_uid: str, paths: DashboardPaths = DEFAULT_PATHS
+    lap_uid: str,
 ) -> pd.DataFrame:
-    path = paths.processed_dir / "final_dataset.parquet"
+    path = config.paths.processed_data_dir / "final_dataset.parquet"
     if not path.exists() or not lap_uid:
         return pd.DataFrame(columns=TELEMETRY_COLUMNS)
 
@@ -315,9 +278,8 @@ def unir_telemetria_con_scores(
 def seleccionar_vuelta_por_defecto(anomaly_by_lap: pd.DataFrame) -> str | None:
     if anomaly_by_lap.empty:
         return None
-    severity_rank = {"normal": 0, "warning": 1, "high": 2}
     ordered = anomaly_by_lap.assign(
-        _severity_rank=anomaly_by_lap["max_severity"].map(severity_rank).fillna(0)
+        _severity_rank=anomaly_by_lap["max_severity"].map(SEVERITY_RANK).fillna(0)
     ).sort_values(["_severity_rank", "max_anomaly_score"], ascending=[False, False])
     return str(ordered.iloc[0]["LapUID"])
 
@@ -325,7 +287,6 @@ def seleccionar_vuelta_por_defecto(anomaly_by_lap: pd.DataFrame) -> str | None:
 def cargar_telemetria_vuelta_referencia(
     lap_uid: str,
     anomaly_by_lap: pd.DataFrame,
-    paths: DashboardPaths = DEFAULT_PATHS,
 ) -> pd.DataFrame:
     """Carga telemetria de una vuelta 'normal' del mismo piloto/GP.
 
@@ -356,16 +317,15 @@ def cargar_telemetria_vuelta_referencia(
         return pd.DataFrame(columns=TELEMETRY_COLUMNS)
 
     # Preferir vuelta con max_severity == 'normal', luego menor mean_anomaly_score
-    severity_rank = {"normal": 0, "warning": 1, "high": 2}
     candidates["_severity_rank"] = (
-        candidates["max_severity"].map(severity_rank).fillna(2)
+        candidates["max_severity"].map(SEVERITY_RANK).fillna(2)
     )
     candidates = candidates.sort_values(
         ["_severity_rank", "mean_anomaly_score"], ascending=[True, True]
     )
 
     ref_lap_uid = str(candidates.iloc[0]["LapUID"])
-    return cargar_telemetria_vuelta(ref_lap_uid, paths)
+    return cargar_telemetria_vuelta(ref_lap_uid)
 
 
 def calcular_kpis_globales(
@@ -419,9 +379,8 @@ def obtener_top_anomalous_laps(
     if driver is not None:
         filtered = filtered.loc[filtered["Driver"] == driver]
 
-    severity_rank = {"normal": 0, "warning": 1, "high": 2}
     filtered = filtered.assign(
-        _severity_rank=filtered["max_severity"].map(severity_rank).fillna(0)
+        _severity_rank=filtered["max_severity"].map(SEVERITY_RANK).fillna(0)
     ).sort_values(["_severity_rank", "max_anomaly_score"], ascending=[False, False])
 
     cols = [

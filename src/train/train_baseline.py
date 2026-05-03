@@ -144,12 +144,23 @@ def ejecutar_entrenamiento() -> None:
             print(cv_summary.to_string())
             print(f"CV guardado en: {CV_RESULTS_FILE}")
 
+    cv_subset_laps: list[str] | None = None
+    if config.train.run_cv:
+        cv_subset_laps, _ = muestrear_vueltas_por_ano(
+            train_meta, config.train.cv_max_rows, "cv-check"
+        )
+
     best_params: dict[str, dict] = {}
     if config.train.run_optuna:
         cv_laps, cv_rows = muestrear_vueltas_por_ano(
             train_meta, config.train.cv_max_rows, "optuna-cv"
         )
         print(f"Optuna CV: {len(cv_laps)} vueltas, ~{cv_rows:,} filas")
+        if cv_subset_laps is not None:
+            assert sorted(cv_laps) == sorted(cv_subset_laps), (
+                "El subset de CV usado por Optuna difiere del de la validación CV. "
+                "Revisa muestrear_vueltas_por_ano y los seeds."
+            )
         cv_data = cargar_tabla_division(cv_laps, training_columns)
         groups = cv_data["LapUID"].values
         x_cv, _, y_cv, _, _ = preparar_variables(cv_data, cv_data.head(0))

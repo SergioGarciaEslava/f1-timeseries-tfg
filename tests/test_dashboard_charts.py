@@ -116,14 +116,17 @@ class TestDashboardCharts(unittest.TestCase):
     def test_mapa_circuito_usa_pocos_traces(self):
         from src.dashboard import charts
 
-        df = pd.DataFrame({
-            "X": list(range(20)), "Y": list(range(20)),
-            "SampleInLap": list(range(20)),
-            "Distance": list(range(20)),
-            "prediction_error": [0.1] * 20,
-            "anomaly_score": [0.1] * 20,
-            "severity": ["normal"] * 20,
-        })
+        df = pd.DataFrame(
+            {
+                "X": list(range(20)),
+                "Y": list(range(20)),
+                "SampleInLap": list(range(20)),
+                "Distance": list(range(20)),
+                "prediction_error": [0.1] * 20,
+                "anomaly_score": [0.1] * 20,
+                "severity": ["normal"] * 20,
+            }
+        )
         fig = charts.crear_mapa_circuito(df)
         # Base + heatmap = 2 traces, sin severity markers ni punto seleccionado
         self.assertLessEqual(len(fig.data), 3)
@@ -131,17 +134,20 @@ class TestDashboardCharts(unittest.TestCase):
     def test_telemetria_tiene_4_subplots(self):
         from src.dashboard import charts
 
-        df = pd.DataFrame({
-            "Distance": list(range(5)), "SampleInLap": list(range(5)),
-            "Speed": [100, 110, 120, 115, 105],
-            "Throttle": [0.5, 0.6, 0.7, 0.6, 0.5],
-            "Brake": [0, 0, 0, 0, 0],
-            "RPM": [10000, 11000, 12000, 11500, 10500],
-            "prediction_error": [0.1, -0.2, 0.5, 0.3, -0.1],
-            "y_true": [10.0, 11.0, 12.0, 11.5, 10.5],
-            "y_hat": [10.1, 10.8, 12.5, 11.2, 10.6],
-            "is_anomaly": [False, False, True, False, False],
-        })
+        df = pd.DataFrame(
+            {
+                "Distance": list(range(5)),
+                "SampleInLap": list(range(5)),
+                "Speed": [100, 110, 120, 115, 105],
+                "Throttle": [0.5, 0.6, 0.7, 0.6, 0.5],
+                "Brake": [0, 0, 0, 0, 0],
+                "RPM": [10000, 11000, 12000, 11500, 10500],
+                "prediction_error": [0.1, -0.2, 0.5, 0.3, -0.1],
+                "y_true": [10.0, 11.0, 12.0, 11.5, 10.5],
+                "y_hat": [10.1, 10.8, 12.5, 11.2, 10.6],
+                "is_anomaly": [False, False, True, False, False],
+            }
+        )
         fig = charts.crear_grafico_telemetria(df, thresholds={"threshold": 0.4})
         # 4 filas → al menos 4 ejes y (más el secondary_y de fila 1)
         yaxes = [k for k in fig.layout.to_plotly_json() if k.startswith("yaxis")]

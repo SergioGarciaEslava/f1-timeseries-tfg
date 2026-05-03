@@ -1,8 +1,27 @@
-"""Normalizaciones de tipos/valores faltantes y merge meteorologico."""
+"""Normalizaciones de tipos/valores faltantes, reglas de vuelta limpia y merge meteorologico."""
 
 from __future__ import annotations
 
 import pandas as pd
+
+
+def es_vuelta_limpia(lap_row: pd.Series, clean_track_status: str) -> bool:
+    """Comprueba si una vuelta cumple las reglas de limpieza del proyecto.
+
+    Por que: descartamos vueltas con safety car, bandera roja, pit-in/out o
+    marcadas como imprecisas. Su dinamica no es la del ritmo de carrera, asi
+    que entrenar con ellas degrada el modelo.
+    """
+    is_accurate = bool(lap_row.get("IsAccurate", True))
+    has_no_pit = pd.isna(lap_row.get("PitInTime")) and pd.isna(
+        lap_row.get("PitOutTime")
+    )
+    is_not_deleted = not bool(lap_row.get("Deleted", False))
+    track_status = str(lap_row.get("TrackStatus", clean_track_status))
+    has_green_flag = track_status == str(clean_track_status)
+
+    return is_accurate and has_no_pit and is_not_deleted and has_green_flag
+
 
 WEATHER_COLUMNS = [
     "Time",
@@ -19,15 +38,6 @@ WEATHER_COLUMNS = [
 def unir_meteorologia_en_vuelta(
     lap_data: pd.DataFrame, weather_data: pd.DataFrame
 ) -> pd.DataFrame:
-    """Anade a cada fila la muestra meteorologica anterior mas cercana.
-
-    Recibe:
-        lap_data: DataFrame con las muestras de una vuelta.
-        weather_data: DataFrame con las muestras meteorologicas de la sesion.
-
-    Devuelve:
-        Un `DataFrame` con el resultado de la operacion.
-    """
     if weather_data.empty:
         return lap_data
 
@@ -47,14 +57,6 @@ def unir_meteorologia_en_vuelta(
 
 
 def normalizar_serie_binaria(series: pd.Series) -> pd.Series:
-    """Normaliza una serie binaria admitiendo texto, booleanos, numeros y nulos.
-
-    Recibe:
-        series: Serie que se quiere normalizar o transformar.
-
-    Devuelve:
-        Una `Series` con el resultado calculado.
-    """
     text_map = {
         "1": 1,
         "true": 1,
@@ -79,15 +81,32 @@ def normalizar_serie_binaria(series: pd.Series) -> pd.Series:
 
 
 def normalizar_tipos_y_valores_faltantes(data: pd.DataFrame) -> pd.DataFrame:
-    """Rellena ausentes sin mezclar tipos incompatibles.
+    """Normaliza por dtype en lugar de globalmente: ffill solo en senales continuas, fillna(0) en discretas."""
+    normalized_data = data.copy()
 
-    Recibe:
-        data: DataFrame con los datos que se quieren procesar.
-
-    Devuelve:
-        Un `DataFrame` con el resultado de la operacion.
-    """
-    normalized_data = data.copy().ffill()
+    continuous_signals = [
+        "Speed",
+        "RPM",
+        "Throttle",
+        "X",
+        "Y",
+        "Distance",
+        "Acceleration",
+        "AngleChange",
+        "AirTemp",
+        "Humidity",
+        "Pressure",
+        "TrackTemp",
+        "WindDirection",
+        "WindSpeed",
+    ]
+    continuous_present = [
+        column for column in continuous_signals if column in normalized_data.columns
+    ]
+    if continuous_present:
+        normalized_data[continuous_present] = normalized_data[
+            continuous_present
+        ].ffill()
 
     if "Rainfall" in normalized_data.columns:
         normalized_data["Rainfall"] = normalizar_serie_binaria(

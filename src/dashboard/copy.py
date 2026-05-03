@@ -41,12 +41,12 @@ ZONA_C_CAPTION_SHAP = (
 )
 
 ZONA_C_TITULO_METRICAS = "Rendimiento del modelo"
-ZONA_C_CAPTION_METRICAS = (
-    "Métricas de error sobre el conjunto de test. RMSE penaliza más los errores grandes."
-)
+ZONA_C_CAPTION_METRICAS = "Métricas de error sobre el conjunto de test. RMSE penaliza más los errores grandes."
 
 EMPTY_NO_SCORES = "No hay scores de anomalía cargados."
-EMPTY_NO_SCORES_DETAIL = "Ejecuta la fase de entrenamiento con detección de anomalías activada."
+EMPTY_NO_SCORES_DETAIL = (
+    "Ejecuta la fase de entrenamiento con detección de anomalías activada."
+)
 EMPTY_NO_LAP = "Selecciona una vuelta en los filtros."
 EMPTY_NO_TELEMETRY = "No hay telemetría disponible para esta vuelta."
 EMPTY_NO_SHAP = "No hay valores SHAP para esta muestra."

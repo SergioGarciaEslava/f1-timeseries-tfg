@@ -79,7 +79,7 @@ def procesar_archivo_raw(
 def construir_dataset_base() -> Path | None:
     """Construye el dataset base y lo guarda por bloques en parquet."""
     imprimir_fase("PHASE 2 - BUILD BASE DATASET")
-    print(f"flow_version: {config.FLOW_VERSION}")
+    print(f"flow_version: {config.pipeline.flow_version}")
     print(
         f"Parametros: sample_rate_hz={config.signal.sample_rate_hz} | "
         f"target_seconds={config.signal.target_seconds} | "

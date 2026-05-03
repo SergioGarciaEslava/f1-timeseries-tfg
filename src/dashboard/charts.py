@@ -110,8 +110,14 @@ def crear_gauge_score(
                 "borderwidth": 0,
                 "steps": [
                     {"range": [0, warning], "color": "rgba(168, 216, 196, 0.18)"},
-                    {"range": [warning, threshold], "color": "rgba(217, 164, 65, 0.20)"},
-                    {"range": [threshold, max_axis], "color": "rgba(179, 38, 30, 0.22)"},
+                    {
+                        "range": [warning, threshold],
+                        "color": "rgba(217, 164, 65, 0.20)",
+                    },
+                    {
+                        "range": [threshold, max_axis],
+                        "color": "rgba(179, 38, 30, 0.22)",
+                    },
                 ],
                 "threshold": {
                     "line": {"color": TOKENS["text"], "width": 2},
@@ -181,10 +187,22 @@ def crear_mapa_circuito(
         )
 
     # Markers de severidad warning/high con tooltip
-    _severity_cols = {"SampleInLap", "Distance", "prediction_error", "anomaly_score", "severity"}
-    for severity, size, symbol in [("warning", 11, "circle-open"), ("high", 14, "circle")]:
-        subset = plot_data.loc[plot_data.get("severity", pd.Series(dtype=str)) == severity] \
-            if "severity" in plot_data.columns else pd.DataFrame()
+    _severity_cols = {
+        "SampleInLap",
+        "Distance",
+        "prediction_error",
+        "anomaly_score",
+        "severity",
+    }
+    for severity, size, symbol in [
+        ("warning", 11, "circle-open"),
+        ("high", 14, "circle"),
+    ]:
+        subset = (
+            plot_data.loc[plot_data.get("severity", pd.Series(dtype=str)) == severity]
+            if "severity" in plot_data.columns
+            else pd.DataFrame()
+        )
         if subset.empty:
             continue
         has_custom = _severity_cols <= set(subset.columns)
@@ -200,12 +218,20 @@ def crear_mapa_circuito(
                     "symbol": symbol,
                 },
                 name=severity,
-                customdata=subset[list(_severity_cols)].fillna("").to_numpy() if has_custom else None,
+                customdata=(
+                    subset[list(_severity_cols)].fillna("").to_numpy()
+                    if has_custom
+                    else None
+                ),
                 hovertemplate=(
-                    "Sample %{customdata[0]}<br>Distance %{customdata[1]}<br>"
-                    "Error %{customdata[2]}<br>Score %{customdata[3]}<br>"
-                    "Severity %{customdata[4]}<extra></extra>"
-                ) if has_custom else None,
+                    (
+                        "Sample %{customdata[0]}<br>Distance %{customdata[1]}<br>"
+                        "Error %{customdata[2]}<br>Score %{customdata[3]}<br>"
+                        "Severity %{customdata[4]}<extra></extra>"
+                    )
+                    if has_custom
+                    else None
+                ),
             )
         )
 
@@ -236,7 +262,10 @@ def crear_mapa_circuito(
         dragmode=False,
         xaxis_fixedrange=True,
         yaxis_fixedrange=True,
-        legend={"font": {"color": TOKENS["text_muted"], "size": 11}, "bgcolor": "rgba(0,0,0,0)"},
+        legend={
+            "font": {"color": TOKENS["text_muted"], "size": 11},
+            "bgcolor": "rgba(0,0,0,0)",
+        },
     )
     return _aplicar_layout_base(fig, height=560)
 
@@ -276,7 +305,9 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["cyan_muted"], "width": 1.8},
                 name="Speed",
             ),
-            row=1, col=1, secondary_y=False,
+            row=1,
+            col=1,
+            secondary_y=False,
         )
     if "RPM" in telemetry.columns:
         fig.add_trace(
@@ -287,7 +318,9 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["text_muted"], "width": 1.0},
                 name="RPM",
             ),
-            row=1, col=1, secondary_y=True,
+            row=1,
+            col=1,
+            secondary_y=True,
         )
 
     # Panel 2: Throttle + Brake
@@ -300,7 +333,8 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["text"], "width": 1.4},
                 name="Throttle",
             ),
-            row=2, col=1,
+            row=2,
+            col=1,
         )
     if "Brake" in telemetry.columns:
         fig.add_trace(
@@ -311,7 +345,8 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["warning"], "width": 1.4},
                 name="Brake",
             ),
-            row=2, col=1,
+            row=2,
+            col=1,
         )
 
     # Panel 3: prediction_error solo (sin y_true/y_hat para no mezclar escalas)
@@ -324,7 +359,8 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["danger"], "width": 1.8},
                 name="Prediction error",
             ),
-            row=3, col=1,
+            row=3,
+            col=1,
         )
     threshold = (thresholds or {}).get("threshold")
     if threshold is not None:
@@ -332,8 +368,13 @@ def crear_grafico_telemetria(
         fig.add_hline(y=t, row=3, col=1, line_dash="dot", line_color=TOKENS["warning"])
         fig.add_hline(y=-t, row=3, col=1, line_dash="dot", line_color=TOKENS["warning"])
         fig.add_hrect(
-            y0=-t, y1=t, row=3, col=1,
-            fillcolor=TOKENS["surface_3"], opacity=0.35, line_width=0,
+            y0=-t,
+            y1=t,
+            row=3,
+            col=1,
+            fillcolor=TOKENS["surface_3"],
+            opacity=0.35,
+            line_width=0,
         )
     fig.add_hline(y=0, row=3, col=1, line_color=TOKENS["text_dim"], opacity=0.45)
 
@@ -347,7 +388,8 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["text"], "width": 1.3},
                 name="y_true (real)",
             ),
-            row=4, col=1,
+            row=4,
+            col=1,
         )
     if "y_hat" in telemetry.columns:
         fig.add_trace(
@@ -358,7 +400,8 @@ def crear_grafico_telemetria(
                 line={"color": TOKENS["ok"], "width": 1.3, "dash": "dot"},
                 name="y_hat (predicho)",
             ),
-            row=4, col=1,
+            row=4,
+            col=1,
         )
 
     # Anomaly shading en paneles 1, 2, 3
@@ -366,8 +409,13 @@ def crear_grafico_telemetria(
     for x0, x1 in intervals:
         for r in (1, 2, 3):
             fig.add_vrect(
-                x0=x0, x1=x1, row=r, col=1,
-                fillcolor=TOKENS["danger"], opacity=0.08, line_width=0,
+                x0=x0,
+                x1=x1,
+                row=r,
+                col=1,
+                fillcolor=TOKENS["danger"],
+                opacity=0.08,
+                line_width=0,
             )
 
     # Reference lap overlay en paneles 1 y 2
@@ -389,7 +437,8 @@ def crear_grafico_telemetria(
                         opacity=0.35,
                         showlegend=False,
                     ),
-                    row=row_num, col=1,
+                    row=row_num,
+                    col=1,
                 )
 
     # Cursor de muestra seleccionada en los 4 paneles
@@ -401,8 +450,12 @@ def crear_grafico_telemetria(
             selected_x = selected.iloc[0][x_column]
             for r in (1, 2, 3, 4):
                 fig.add_vline(
-                    x=selected_x, row=r, col=1,
-                    line_color=TOKENS["accent"], line_dash="dot", line_width=1.5,
+                    x=selected_x,
+                    row=r,
+                    col=1,
+                    line_color=TOKENS["accent"],
+                    line_dash="dot",
+                    line_width=1.5,
                 )
 
     fig.update_xaxes(

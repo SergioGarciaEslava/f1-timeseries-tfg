@@ -240,7 +240,7 @@ def ejecutar_seleccion_tsfel() -> None:
     """
     imprimir_fase("PHASE 3 - TSFEL FEATURE SELECTION")
     config.paths.feature_selection_dir.mkdir(parents=True, exist_ok=True)
-    print(f"flow_version: {config.FLOW_VERSION}")
+    print(f"flow_version: {config.pipeline.flow_version}")
     print(
         f"Parametros: window_seconds={config.tsfel.window_seconds} | "
         f"step={config.tsfel.step} | max_features={config.tsfel.max_features} | "

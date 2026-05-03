@@ -19,7 +19,6 @@ SELECTED_TSFEL_FILE = (
 TSFEL_RANKING_FILE = config.paths.feature_selection_dir / "tsfel_feature_ranking.csv"
 SPLIT_INFO_FILE = config.paths.artifacts_dir / "train_test_laps.json"
 
-TRAIN_YEARS = getattr(config, "TRAIN_YEARS", None)
 TRAIN_TSFEL_MAX_FEATURES = config.tsfel.max_features
 
 
@@ -27,14 +26,9 @@ def obtener_filtros_dataset(
     lap_ids: list[str] | None = None,
 ) -> list[tuple[str, str, object]] | None:
     """Construye filtros parquet para el subconjunto pedido."""
-    filters: list[tuple[str, str, object]] = []
-
-    if TRAIN_YEARS:
-        filters.append(("Year", "in", list(TRAIN_YEARS)))
-    if lap_ids:
-        filters.append(("LapUID", "in", lap_ids))
-
-    return filters or None
+    if not lap_ids:
+        return None
+    return [("LapUID", "in", lap_ids)]
 
 
 def cargar_metadatos_division(lap_ids: list[str]) -> pd.DataFrame:
@@ -125,7 +119,6 @@ def guardar_informacion_division(
         "test_rows": int(test_rows),
         "sampled_train_rows": int(sampled_train_rows),
         "sampled_test_rows": int(sampled_test_rows),
-        "train_years": list(TRAIN_YEARS) if TRAIN_YEARS else None,
         "train_tsfel_max_features": TRAIN_TSFEL_MAX_FEATURES,
     }
 
