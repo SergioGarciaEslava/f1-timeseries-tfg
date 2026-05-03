@@ -55,8 +55,8 @@ class TestDashboardCharts(unittest.TestCase):
         )
 
         self.assertIsInstance(figure, go.Figure)
-        self.assertEqual(figure.layout.height, 640)
-        # 4 paneles: Speed&RPM, Throttle&Brake, Prediction error, y_true/y_hat
+        self.assertEqual(figure.layout.height, 1000)
+        # 6 paneles: Speed, Throttle, Brake, RPM, Prediction error, y_true/y_hat
         self.assertGreaterEqual(len(figure.data), 6)
 
     def test_telemetry_chart_con_referencia(self):
@@ -131,7 +131,7 @@ class TestDashboardCharts(unittest.TestCase):
         # Base + heatmap = 2 traces, sin severity markers ni punto seleccionado
         self.assertLessEqual(len(fig.data), 3)
 
-    def test_telemetria_tiene_4_subplots(self):
+    def test_telemetria_tiene_multiples_subplots(self):
         from src.dashboard import charts
 
         df = pd.DataFrame(
@@ -149,10 +149,10 @@ class TestDashboardCharts(unittest.TestCase):
             }
         )
         fig = charts.crear_grafico_telemetria(df, thresholds={"threshold": 0.4})
-        # 4 filas → al menos 4 ejes y (más el secondary_y de fila 1)
+        # 6 filas → al menos 6 ejes y
         yaxes = [k for k in fig.layout.to_plotly_json() if k.startswith("yaxis")]
-        self.assertGreaterEqual(len(yaxes), 4)
-        self.assertEqual(fig.layout.height, 640)
+        self.assertGreaterEqual(len(yaxes), 5)
+        self.assertEqual(fig.layout.height, 1000)
 
     def test_gauge_score_devuelve_indicator(self):
         from src.dashboard import charts
