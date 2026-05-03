@@ -271,7 +271,7 @@ def crear_grafico_telemetria(
         rows=6,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.04,
+        vertical_spacing=0.08,
         subplot_titles=(
             "Speed (km/h)",
             "Throttle (%)",
