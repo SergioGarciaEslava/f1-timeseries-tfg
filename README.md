@@ -18,7 +18,7 @@ Construir un pipeline reproducible que:
 4. seleccione variables TSFEL con greedy guiado por mutual information,
 5. entrene y compare modelos baseline,
 6. optimice hiperparámetros con Optuna dentro del entrenamiento,
-7. detecte anomalías por residual y drift sobre la serie de scores,
+7. detecte anomalías por residual sobre las predicciones del modelo,
 8. genere explicabilidad SHAP offline para el modelo activo,
 9. visualice anomalías, telemetría, métricas y SHAP en un dashboard Streamlit.
 
@@ -100,7 +100,7 @@ flowchart TD
     E --> E1[GroupKFold CV]
     E1 --> E2[Optuna]
     E2 --> E3[Train + test]
-    E3 --> E4[Anomaly scoring + drift]
+    E3 --> E4[Anomaly scoring]
     E4 --> G[Phase 7: src/train/explain_model.py]
     E3 --> F[Phase 6: src/train/evaluate_models.py]
     E4 --> H[Phase 8: src/train/inspect_anomalies.py]
@@ -155,12 +155,12 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
 - `src/train/train_baseline.py`
   - Orquesta split, CV, Optuna, entrenamiento final, evaluación en test y anomalías.
   - Entrena modelos finales y guarda métricas, predicciones y modelos.
-  - Llama a `detect_anomalies.py` para puntuar anomalías y drift.
+  - Llama a `detect_anomalies.py` para puntuar anomalías.
 
 - `src/train/detect_anomalies.py`
   - Contiene helpers de scoring por lotes.
   - Calcula umbral por cuantíl sobre residuos de train.
-  - Escribe scores de anomalía, resúmenes y eventos de drift.
+  - Escribe scores de anomalía y resúmenes.
   - No reconstruye splits ni carga modelos. Esa responsabilidad está en `train_baseline.py`.
 
 - `src/train/evaluate_models.py`
@@ -286,7 +286,7 @@ optuna.timeout_per_model
 
 ### Anomalías
 
-`AnomalyConfig` controla scoring y drift:
+`AnomalyConfig` controla scoring de anomalias:
 
 ```python
 anomaly.model_name
@@ -299,11 +299,6 @@ anomaly.score_write_rows
 anomaly.top_n
 anomaly.plots_top_laps
 anomaly.time_sort_columns
-anomaly.use_adwin
-anomaly.adwin_delta
-anomaly.adwin_clock
-anomaly.use_kswin
-anomaly.use_pagehinkley
 ```
 
 El umbral se calcula sobre residuos de train. Esa decisión evita usar información futura para decidir qué residual cuenta como anómalo.
@@ -339,7 +334,6 @@ El umbral se calcula sobre residuos de train. Esa decisión evita usar informaci
 
 - Anomalías, ejecutadas dentro de Phase 5 si `train.run_anomaly_detection=True`:
   - `data/artifacts/anomaly/anomaly_scores.parquet`
-  - `data/artifacts/anomaly/drift_events.json`
   - `data/artifacts/anomaly/thresholds.json`
   - `data/artifacts/anomaly/top_anomalous_samples.parquet`
   - `data/artifacts/anomaly/anomaly_by_lap.parquet`
@@ -456,6 +450,8 @@ Este modo afecta a extracción y construcción de datasets. No reconstruye artef
 
 El entrenamiento usa siempre vueltas completas. Si el proceso limita filas, selecciona vueltas hasta aproximarse al objetivo, sin cortar una vuelta por la mitad.
 
+Cuando existe `selected_tsfel_features.json`, esa lista es la fuente de verdad para las columnas TSFEL usadas en entrenamiento. El ranking `tsfel_feature_ranking.csv` queda como artefacto explicativo y fallback, pero no debe sustituir a la selección final MI + correlación.
+
 ## Modelos
 
 El entrenamiento final incluye:
@@ -503,23 +499,6 @@ anomaly.warning_quantile = 0.95
 ```
 
 Con `0.99`, el sistema marca como anomalías las muestras cuyo residual supera el percentil 99 de train. `warning_quantile=0.95` crea un aviso visual previo para el dashboard. Al aplicar ese corte sobre todo el dataset histórico, la tasa final no tiene por qué ser exactamente 1%.
-
-## Drift
-
-El drift se calcula sobre la serie ordenada de `anomaly_score`.
-
-El orden usa:
-
-```python
-anomaly.time_sort_columns = ["Year", "GP", "Driver", "LapUID", "SampleInLap"]
-```
-
-ADWIN está activo por defecto. KSWIN y PageHinkley quedan desactivados porque necesitan ajuste específico del dataset.
-
-El residual y el drift responden a preguntas distintas:
-
-- residual alto: muestra puntual que el modelo predice mal;
-- drift: cambio sostenido en la distribución temporal de los scores.
 
 ## Inspección visual de anomalías
 
@@ -594,8 +573,6 @@ Estas medidas no hacen barato el pipeline completo. Hacen que sea ejecutable en 
 - La validación sigue agrupada por vuelta (`LapUID`), pero el split usa `train_test_split(shuffle=True)`: vueltas de 2025 pueden quedar en train y vueltas de 2021 en test. No simula "predecir carreras futuras a partir de pasadas", solo "predecir vueltas no vistas". Una separación temporal estricta queda como mejora futura.
 - La inspección visual depende de encontrar una vuelta de referencia razonable.
 - El umbral de anomalía es global: se calcula como cuantil 0.99 sobre los residuos de train sin diferenciar contexto. En zonas de baja velocidad el error absoluto es naturalmente menor, así que el threshold único sobre-flaggea anomalías en secciones complejas (curvas, frenadas) e infra-flaggealas en secciones simples (rectas largas).
-- KSWIN y PageHinkley están disponibles como configuración, pero no están calibrados.
-- ADWIN se ejecuta sobre un stream ordenado por `Year, GP, Driver, LapUID, SampleInLap`. Cada frontera de contexto introduce un cambio de distribución que el detector marca como drift. `drift_events.json` debe interpretarse como mezcla de cambios de contexto y posible drift, no como concept drift puro.
 
 ## Siguientes pasos
 
@@ -603,5 +580,4 @@ Estas medidas no hacen barato el pipeline completo. Hacen que sea ejecutable en 
 2. Añadir una validación temporal más estricta por año o GP.
 3. Revisar estabilidad de Optuna con más trials cuando el dataset final esté cerrado.
 4. Calibrar `anomaly.threshold_quantile` con casos inspeccionados.
-5. Comparar ADWIN con KSWIN y PageHinkley.
-6. Añadir etiquetas débiles de anomalía si se define una regla defendible.
+5. Añadir etiquetas débiles de anomalía si se define una regla defendible.

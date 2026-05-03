@@ -37,7 +37,37 @@ class DetectAnomaliesTests(unittest.TestCase):
         years = pd.concat(batches, ignore_index=True)["Year"].tolist()
         self.assertEqual(years, [2021, 2025])
 
-    def test_construir_entradas_puntuacion_reindexa_a_columnas_entrenadas(self):
+    def test_construir_entradas_puntuacion_con_contrato_aplica_categorias_congeladas(
+        self,
+    ):
+        contrato = {
+            "target_column": "y_delta_d_1s",
+            "training_columns": [
+                "Year",
+                "GP",
+                "Driver",
+                "LapNumber",
+                "SampleInLap",
+                "Speed",
+                "LapUID",
+            ],
+            "categorical_columns": ["GP", "Driver"],
+            "categorical_categories": {
+                "GP": ["Spain"],
+                "Driver": ["HAM"],
+            },
+            "encoded_feature_order": [
+                "Year",
+                "LapNumber",
+                "SampleInLap",
+                "Speed",
+                "GP_Spain",
+                "Driver_HAM",
+            ],
+            "drop_columns": ["LapUID", "y_delta_d_1s"],
+            "preprocessing_drop_columns": ["Time", "SessionTime", "Date"],
+        }
+
         score_data = pd.DataFrame(
             {
                 "LapUID": ["lap_2025"],
@@ -50,16 +80,67 @@ class DetectAnomaliesTests(unittest.TestCase):
                 "y_delta_d_1s": [70.0],
             }
         )
-        reference_columns = pd.Index(
-            ["Year", "LapNumber", "SampleInLap", "Speed", "GP_Spain", "Driver_HAM"]
+
+        features, target, info = (
+            detect_anomalies.construir_entradas_puntuacion_con_contrato(
+                score_data, contrato
+            )
         )
 
-        features, target, info = detect_anomalies.construir_entradas_puntuacion(
-            score_data,
-            reference_columns,
+        self.assertEqual(features.columns.tolist(), contrato["encoded_feature_order"])
+        self.assertEqual(features.loc[0, "GP_Spain"], 0)
+        self.assertEqual(features.loc[0, "Driver_HAM"], 0)
+        self.assertEqual(target.tolist(), [70.0])
+        self.assertEqual(info.loc[0, "LapUID"], "lap_2025")
+
+    def test_construir_entradas_puntuacion_reindexa_a_columnas_entrenadas(self):
+        contrato = {
+            "target_column": "y_delta_d_1s",
+            "training_columns": [
+                "LapUID",
+                "Year",
+                "GP",
+                "Driver",
+                "LapNumber",
+                "SampleInLap",
+                "Speed",
+            ],
+            "categorical_columns": ["GP", "Driver"],
+            "categorical_categories": {
+                "GP": ["Spain"],
+                "Driver": ["HAM"],
+            },
+            "encoded_feature_order": [
+                "Year",
+                "LapNumber",
+                "SampleInLap",
+                "Speed",
+                "GP_Spain",
+                "Driver_HAM",
+            ],
+            "drop_columns": ["LapUID", "y_delta_d_1s"],
+            "preprocessing_drop_columns": ["Time", "SessionTime", "Date"],
+        }
+        score_data = pd.DataFrame(
+            {
+                "LapUID": ["lap_2025"],
+                "Year": [2025],
+                "GP": ["Australia"],
+                "Driver": ["NOR"],
+                "LapNumber": [7],
+                "SampleInLap": [3],
+                "Speed": [250.0],
+                "y_delta_d_1s": [70.0],
+            }
         )
 
-        self.assertEqual(features.columns.tolist(), reference_columns.tolist())
+        features, target, info = (
+            detect_anomalies.construir_entradas_puntuacion_con_contrato(
+                score_data, contrato
+            )
+        )
+
+        self.assertEqual(features.columns.tolist(), contrato["encoded_feature_order"])
         self.assertEqual(features.loc[0, "GP_Spain"], 0)
         self.assertEqual(features.loc[0, "Driver_HAM"], 0)
         self.assertEqual(target.tolist(), [70.0])
@@ -118,8 +199,7 @@ class DetectAnomaliesTests(unittest.TestCase):
         self.assertEqual(result["threshold"].tolist(), [2.0, 2.0, 2.0])
         self.assertEqual(result["visual_warning_threshold"].tolist(), [1.0, 1.0, 1.0])
 
-    def test_resumen_por_vuelta_incluye_max_severity_y_top_sample_in_lap(self):
-        summary = detect_anomalies._ResumenPuntuacionAnomalias()
+    def test_agregar_por_vuelta_incluye_max_severity_y_top_sample_in_lap(self):
         scores = pd.DataFrame(
             {
                 "LapUID": ["lap_1", "lap_1", "lap_2"],
@@ -134,13 +214,7 @@ class DetectAnomaliesTests(unittest.TestCase):
             }
         )
 
-        summary.actualizar(scores)
-        result = summary._combinar_grupos(
-            summary.lap_partials,
-            ["LapUID", "Year", "GP", "Driver", "LapNumber"],
-            "max_anomaly_score",
-        )
-
+        result = detect_anomalies._agregar_por_vuelta(scores)
         lap_1 = result.loc[result["LapUID"] == "lap_1"].iloc[0]
         lap_2 = result.loc[result["LapUID"] == "lap_2"].iloc[0]
 
@@ -148,6 +222,104 @@ class DetectAnomaliesTests(unittest.TestCase):
         self.assertEqual(lap_1["top_sample_in_lap"], 2)
         self.assertEqual(lap_2["max_severity"], "warning")
         self.assertEqual(lap_2["top_sample_in_lap"], 1)
+
+    def test_resumen_total_samples_acumula_lotes(self):
+        summary = detect_anomalies._ResumenPuntuacionAnomalias()
+        lote_1 = pd.DataFrame(
+            {
+                "LapUID": ["lap_1", "lap_1"],
+                "Year": [2025, 2025],
+                "GP": ["Spain", "Spain"],
+                "Driver": ["ALO", "ALO"],
+                "LapNumber": [4, 4],
+                "SampleInLap": [1, 2],
+                "anomaly_score": [0.5, 1.5],
+                "is_anomaly": [False, True],
+                "severity": ["normal", "warning"],
+            }
+        )
+        lote_2 = lote_1.assign(
+            SampleInLap=[3, 4], anomaly_score=[2.5, 3.5], is_anomaly=[True, True]
+        )
+
+        summary.actualizar(lote_1)
+        summary.actualizar(lote_2)
+
+        self.assertEqual(summary.total_samples, 4)
+        self.assertEqual(summary.total_anomalies, 3)
+
+    def test_agregar_resumenes_desde_parquet_genera_columnas_esperadas(self):
+        scores = pd.DataFrame(
+            {
+                "LapUID": ["lap_1", "lap_1", "lap_2", "lap_2"],
+                "Year": [2025, 2025, 2025, 2025],
+                "GP": ["Spain", "Spain", "Spain", "Spain"],
+                "Driver": ["ALO", "ALO", "SAI", "SAI"],
+                "LapNumber": [4, 4, 5, 5],
+                "SampleInLap": [1, 2, 1, 2],
+                "anomaly_score": [0.5, 3.0, 1.5, 0.2],
+                "is_anomaly": [False, True, False, False],
+                "severity": ["normal", "high", "warning", "normal"],
+            }
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            scores_file = Path(temp_dir) / "anomaly_scores.parquet"
+            scores.to_parquet(scores_file, index=False)
+
+            top_file = Path(temp_dir) / "top.parquet"
+            lap_file = Path(temp_dir) / "lap.parquet"
+            driver_file = Path(temp_dir) / "driver.parquet"
+            gp_file = Path(temp_dir) / "gp.parquet"
+
+            total_samples, total_anomalies, scored_years = (
+                detect_anomalies.agregar_resumenes_desde_parquet(
+                    scores_file=scores_file,
+                    top_file=top_file,
+                    lap_file=lap_file,
+                    driver_file=driver_file,
+                    gp_file=gp_file,
+                    top_n=2,
+                )
+            )
+
+            self.assertEqual(total_samples, 4)
+            self.assertEqual(total_anomalies, 1)
+            self.assertEqual(scored_years, [2025])
+
+            lap_summary = pd.read_parquet(lap_file)
+            self.assertEqual(
+                sorted(lap_summary.columns),
+                sorted(
+                    [
+                        "LapUID",
+                        "Year",
+                        "GP",
+                        "Driver",
+                        "LapNumber",
+                        "max_anomaly_score",
+                        "anomaly_count",
+                        "sample_count",
+                        "mean_anomaly_score",
+                        "anomaly_rate",
+                        "top_sample_in_lap",
+                        "max_severity",
+                    ]
+                ),
+            )
+            lap_1 = lap_summary.loc[lap_summary["LapUID"] == "lap_1"].iloc[0]
+            self.assertEqual(lap_1["max_severity"], "high")
+            self.assertEqual(lap_1["top_sample_in_lap"], 2)
+            self.assertAlmostEqual(lap_1["mean_anomaly_score"], 1.75)
+
+            top = pd.read_parquet(top_file)
+            self.assertEqual(len(top), 2)
+            self.assertEqual(top.iloc[0]["anomaly_score"], 3.0)
+
+            driver_summary = pd.read_parquet(driver_file)
+            self.assertIn("mean_anomaly_score", driver_summary.columns)
+
+            gp_summary = pd.read_parquet(gp_file)
+            self.assertIn("mean_anomaly_score", gp_summary.columns)
 
 
 if __name__ == "__main__":

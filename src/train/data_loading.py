@@ -52,19 +52,21 @@ def cargar_metadatos_division(lap_ids: list[str]) -> pd.DataFrame:
 
 
 def cargar_nombres_tsfel_clasificados() -> list[str] | None:
-    """Carga el ranking TSFEL para recortar variables de entrenamiento."""
+    """Carga las variables TSFEL seleccionadas para recortar entrenamiento."""
+    if SELECTED_TSFEL_FILE.exists():
+        with open(SELECTED_TSFEL_FILE, "r", encoding="utf-8") as file:
+            selected_features = json.load(file)
+        if isinstance(selected_features, list):
+            feature_names = [str(feature) for feature in selected_features]
+            if feature_names:
+                return feature_names
+
     if TSFEL_RANKING_FILE.exists():
         ranking = pd.read_csv(TSFEL_RANKING_FILE)
         if "feature" in ranking.columns:
             feature_names = ranking["feature"].dropna().astype(str).tolist()
             if feature_names:
                 return feature_names
-
-    if SELECTED_TSFEL_FILE.exists():
-        with open(SELECTED_TSFEL_FILE, "r", encoding="utf-8") as file:
-            selected_features = json.load(file)
-        if isinstance(selected_features, list):
-            return [str(feature) for feature in selected_features]
 
     return None
 
@@ -152,7 +154,7 @@ def obtener_columnas_entrenamiento() -> list[str]:
 
     print(
         f"Entrenando con {len(selected_tsfel):,} variables TSFEL "
-        f"(top {TRAIN_TSFEL_MAX_FEATURES} del ranking guardado)."
+        f"(seleccion guardada, limite {TRAIN_TSFEL_MAX_FEATURES})."
     )
     return trimmed_columns
 

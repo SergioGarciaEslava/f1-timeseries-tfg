@@ -44,7 +44,7 @@ def _ejecutar_deteccion_anomalias(
     model,
     x_train: pd.DataFrame,
     y_train: pd.Series,
-    training_columns: list[str],
+    contrato: dict,
 ) -> None:
     """Calcula umbral en train y puntua todo el dataset."""
     # Lazy import para evitar el ciclo train_baseline <-> detect_anomalies.
@@ -61,11 +61,10 @@ def _ejecutar_deteccion_anomalias(
         return
 
     try:
-        summary, drift_events = _da.puntuar_dataset_completo(
+        summary = _da.puntuar_dataset_completo(
             model_name=model_name,
             model=model,
-            reference_columns=x_train.columns,
-            training_columns=training_columns,
+            contrato=contrato,
             threshold=threshold,
             visual_warning_threshold=visual_warning_threshold,
         )
@@ -73,7 +72,6 @@ def _ejecutar_deteccion_anomalias(
         print(f"No se pudo puntuar el dataset: {error}")
         return
 
-    _da._guardar_json(_da.DRIFT_EVENTS_FILE, drift_events)
     _da._guardar_json(
         _da.THRESHOLDS_FILE,
         {
@@ -92,7 +90,6 @@ def _ejecutar_deteccion_anomalias(
     print(f"Anomalias totales: {summary.total_anomalies} / {summary.total_samples}")
     print(f"Umbral warning visual: {visual_warning_threshold:.6f}")
     print(f"Umbral anomalia: {threshold:.6f}")
-    print(f"Eventos de drift: {len(drift_events)}")
 
 
 def ejecutar_entrenamiento() -> None:
@@ -271,7 +268,7 @@ def ejecutar_entrenamiento() -> None:
         best_model = cargar_modelo(best_model_name)
         if best_model is not None:
             _ejecutar_deteccion_anomalias(
-                best_model_name, best_model, x_train, y_train, training_columns
+                best_model_name, best_model, x_train, y_train, contrato
             )
 
 
