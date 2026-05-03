@@ -90,7 +90,7 @@ def anadir_variables_ventana_movil(
 
         rolling_window = data_with_rolling[signal_name].rolling(
             window=window_size,
-            min_periods=window_size,
+            min_periods=1,
         )
         data_with_rolling[f"{signal_name}_mean"] = rolling_window.mean()
         data_with_rolling[f"{signal_name}_std"] = rolling_window.std()
@@ -103,11 +103,11 @@ def anadir_variables_ventana_movil(
 
         rolling_window = data_with_rolling[signal_name].rolling(
             window=window_size,
-            min_periods=window_size,
+            min_periods=1,
         )
         data_with_rolling[f"{signal_name}_mean"] = rolling_window.mean()
 
-    return data_with_rolling.ffill().fillna(0)
+    return data_with_rolling.ffill()
 
 
 def obtener_columnas_entrada_tsfel(lap_data: pd.DataFrame) -> list[str]:

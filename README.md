@@ -451,7 +451,7 @@ Este modo afecta a extracción y construcción de datasets. No reconstruye artef
 8. prepara features, target y metadatos;
 9. entrena todos los modelos configurados en código;
 10. evalúa en test y guarda métricas/predicciones/modelos;
-11. selecciona el mejor modelo por RMSE de test;
+11. selecciona el mejor modelo por RMSE medio de GroupKFold (o RMSE de test como fallback si `run_cv=False`);
 12. ejecuta scoring de anomalías si `train.run_anomaly_detection=True`.
 
 El entrenamiento usa siempre vueltas completas. Si el proceso limita filas, selecciona vueltas hasta aproximarse al objetivo, sin cortar una vuelta por la mitad.

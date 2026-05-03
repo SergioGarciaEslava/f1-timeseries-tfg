@@ -129,6 +129,7 @@ def ejecutar_entrenamiento() -> None:
         test_meta, config.train.test_max_rows, "test"
     )
     training_columns = obtener_columnas_entrenamiento()
+    cv_df = pd.DataFrame()
 
     if config.train.run_cv:
         print("Ejecutando GroupKFold CV...")
@@ -228,13 +229,21 @@ def ejecutar_entrenamiento() -> None:
     predictions.to_parquet(PREDICTIONS_FILE, index=False)
     print(metrics_df.to_string(index=False))
 
-    best_model_name = str(metrics_df.iloc[0]["model"])
+    if config.train.run_cv and not cv_df.empty:
+        cv_rmse_mean = cv_df.groupby("model")["RMSE"].mean()
+        best_model_name = str(cv_rmse_mean.idxmin())
+        best_model_metric = "RMSE_CV_mean"
+        best_model_metric_value = float(cv_rmse_mean.min())
+    else:
+        best_model_name = str(metrics_df.iloc[0]["model"])
+        best_model_metric = "RMSE_test"
+        best_model_metric_value = float(metrics_df.iloc[0]["RMSE"])
 
     print(f"Guardando metadatos del mejor modelo: {best_model_name}")
     model_metadata = {
         "best_model_name": best_model_name,
-        "best_model_metric": "RMSE",
-        "best_model_metric_value": float(metrics_df.iloc[0]["RMSE"]),
+        "best_model_metric": best_model_metric,
+        "best_model_metric_value": best_model_metric_value,
         "scaler_file": str(scaler_file.relative_to(config.paths.project_root)),
         "scaler_applied_to": "all_models",
         "models": metrics_df.to_dict(orient="records"),

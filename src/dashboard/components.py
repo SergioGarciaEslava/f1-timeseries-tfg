@@ -15,6 +15,7 @@ def aplicar_css(css: str) -> None:
 def tooltip_label(label: str, glossary_key: str) -> str:
     """Label con icono ⓘ que muestra la definición del glosario al hacer hover."""
     from src.dashboard import copy as txt
+
     explanation = txt.GLOSARIO.get(glossary_key, "").replace('"', "&quot;")
     return (
         f'{label} <span title="{explanation}" '
@@ -31,7 +32,10 @@ def empty_state(title: str, detail: str) -> None:
 
 def cabecera(metadata: dict, thresholds: dict) -> None:
     from src.dashboard import copy as txt
-    model_name = metadata.get("best_model_name") or thresholds.get("model_name") or "unknown"
+
+    model_name = (
+        metadata.get("best_model_name") or thresholds.get("model_name") or "unknown"
+    )
     st.markdown(
         f"""
         <div class="f1-header">
@@ -45,6 +49,7 @@ def cabecera(metadata: dict, thresholds: dict) -> None:
 
 def kpis_hero(kpis: dict, metrics: pd.DataFrame, metadata: dict) -> None:
     from src.dashboard import copy as txt
+
     model_name = kpis.get("model_name", "unknown")
     rmse = "-"
     if not metrics.empty:
@@ -55,7 +60,10 @@ def kpis_hero(kpis: dict, metrics: pd.DataFrame, metadata: dict) -> None:
     cols = st.columns(3)
     items = [
         (f"{kpis.get('total_samples', 0):,}", txt.KPI_VUELTAS),
-        (f"{kpis.get('anomaly_rate', 0.0):.2%}", tooltip_label(txt.KPI_TASA, "anomaly_score")),
+        (
+            f"{kpis.get('anomaly_rate', 0.0):.2%}",
+            tooltip_label(txt.KPI_TASA, "anomaly_score"),
+        ),
         (f"{model_name}  ·  RMSE {rmse}", tooltip_label(txt.KPI_MODELO, "RMSE")),
     ]
     for col, (value, label) in zip(cols, items):
@@ -67,10 +75,14 @@ def kpis_hero(kpis: dict, metrics: pd.DataFrame, metadata: dict) -> None:
             )
 
 
-def panel_score(scores: pd.DataFrame, sample_in_lap: int | None, thresholds: dict) -> None:
+def panel_score(
+    scores: pd.DataFrame, sample_in_lap: int | None, thresholds: dict
+) -> None:
     """Gauge de anomaly score + 3 KPIs compactos de la muestra seleccionada."""
     if scores.empty or sample_in_lap is None:
-        empty_state("Sin muestra seleccionada", "Selecciona una anomalía en los filtros.")
+        empty_state(
+            "Sin muestra seleccionada", "Selecciona una anomalía en los filtros."
+        )
         return
     selected = scores.loc[scores["SampleInLap"].astype(int) == int(sample_in_lap)]
     if selected.empty:
@@ -102,7 +114,10 @@ def panel_score(scores: pd.DataFrame, sample_in_lap: int | None, thresholds: dic
     # 3 KPIs compactos: prediction_error, y_true, y_hat
     sub = st.columns(3)
     items = [
-        (_format_signed(row.get("prediction_error")), tooltip_label("prediction_error", "prediction_error")),
+        (
+            _format_signed(row.get("prediction_error")),
+            tooltip_label("prediction_error", "prediction_error"),
+        ),
         (_format_number(row.get("y_true")), tooltip_label("y_true", "y_true")),
         (_format_number(row.get("y_hat")), tooltip_label("y_hat", "y_hat")),
     ]
@@ -112,7 +127,7 @@ def panel_score(scores: pd.DataFrame, sample_in_lap: int | None, thresholds: dic
                 f'<div style="text-align:center;">'
                 f'<div class="metric-number">{value}</div>'
                 f'<div class="metric-label">{label}</div>'
-                f'</div>',
+                f"</div>",
                 unsafe_allow_html=True,
             )
 
@@ -207,6 +222,7 @@ def panel_metricas(
 
 def panel_explicabilidad(shap_values: pd.DataFrame, shap_summary: dict) -> None:
     from src.dashboard import copy as txt
+
     if not shap_summary:
         empty_state(txt.EMPTY_NO_SHAP, "Ejecuta la fase de explicabilidad.")
         return
@@ -269,7 +285,9 @@ def panel_telemetria(
     telemetry_referencia: pd.DataFrame | None = None,
 ) -> None:
     if telemetry.empty:
-        empty_state("No hay telemetría.", "Ejecuta la fase de construcción del dataset.")
+        empty_state(
+            "No hay telemetría.", "Ejecuta la fase de construcción del dataset."
+        )
         return
     st.plotly_chart(
         charts.crear_grafico_telemetria(
@@ -312,9 +330,13 @@ def panel_top_laps(
         st.session_state["lap_uid"] = selected_lap_uid
         lap_scores = scores.loc[scores["LapUID"].astype(str) == selected_lap_uid]
         if not lap_scores.empty and "SampleInLap" in lap_scores.columns:
-            top_sample = lap_scores.sort_values("anomaly_score", ascending=False).iloc[0]["SampleInLap"]
-            st.session_state["sample_in_lap"] = int(top_sample)
-        st.rerun()
+            ordered = lap_scores.sort_values("anomaly_score", ascending=False)
+            top_sample = int(ordered.iloc[0]["SampleInLap"])
+            available_samples = lap_scores["SampleInLap"].dropna().astype(int).tolist()
+            if top_sample in available_samples:
+                st.session_state["sample_in_lap"] = top_sample
+            else:
+                st.session_state.pop("sample_in_lap", None)
 
 
 def _format_number(value) -> str:
