@@ -70,9 +70,37 @@ def main() -> None:
 
     # === Filtros horizontales ===
     st.divider()
-    context = selectors.filtros_horizontales(anomaly_by_lap, scores)
-    lap_uid = context.get("lap_uid")
-    sample_in_lap = context.get("sample_in_lap")
+    context = selectors.filtros_horizontales(anomaly_by_lap)
+    
+    # Generar tabla filtrada
+    df_filtrado = anomaly_by_lap.copy()
+    if context["year"]: df_filtrado = df_filtrado[df_filtrado["Year"] == context["year"]]
+    if context["gp"]: df_filtrado = df_filtrado[df_filtrado["GP"] == context["gp"]]
+    if context["driver"]: df_filtrado = df_filtrado[df_filtrado["Driver"] == context["driver"]]
+    
+    df_filtrado = df_filtrado.sort_values("max_anomaly_score", ascending=False)
+    
+    st.markdown("### Selecciona una anomalía")
+    event = st.dataframe(
+        df_filtrado[["Year", "GP", "Driver", "LapNumber", "max_anomaly_score"]].head(50),
+        use_container_width=True,
+        on_select="rerun",
+        selection_mode="single-row"
+    )
+    
+    lap_uid = None
+    if event and event.selection and event.selection.rows:
+        idx = event.selection.rows[0]
+        lap_uid = str(df_filtrado.iloc[idx]["LapUID"])
+    elif not df_filtrado.empty:
+        lap_uid = str(df_filtrado.iloc[0]["LapUID"])
+        
+    sample_in_lap = None
+    if lap_uid:
+        lap_scores = scores.loc[scores["LapUID"].astype(str) == str(lap_uid)].copy()
+        if not lap_scores.empty:
+            lap_scores = lap_scores.sort_values("anomaly_score", ascending=False)
+            sample_in_lap = lap_scores.iloc[0]["SampleInLap"]
 
     if not lap_uid:
         components.empty_state(txt.EMPTY_NO_SCORES, txt.EMPTY_NO_SCORES_DETAIL)
@@ -99,15 +127,9 @@ def main() -> None:
         f'<div class="section-caption">{txt.ZONA_A_CAPTION}</div>',
         unsafe_allow_html=True,
     )
-    col_circuit, col_score = st.columns([1.7, 1])
-    with col_circuit:
-        tab_mapa, tab_top = st.tabs(["Mapa del circuito", "Top vueltas anómalas"])
-        with tab_mapa:
-            components.panel_circuito(telemetry, sample_in_lap)
-        with tab_top:
-            components.panel_top_laps(anomaly_by_lap, scores, context)
-    with col_score:
-        components.panel_score(lap_scores, sample_in_lap, thresholds)
+    
+    components.panel_circuito(telemetry, sample_in_lap)
+    components.panel_score(lap_scores, sample_in_lap, thresholds)
 
     # === Zona B: telemetría sincronizada ===
     st.divider()

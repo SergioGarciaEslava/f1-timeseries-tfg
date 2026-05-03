@@ -50,6 +50,7 @@ def css() -> str:
       background: var(--bg);
       color: var(--text);
       font-family: Inter, Geist, Manrope, system-ui, sans-serif;
+      font-size: 20px;
       font-feature-settings: "tnum" 1;
       font-weight: 400;
     }}
@@ -75,14 +76,14 @@ def css() -> str:
     }}
     .f1-title {{
       color: var(--text);
-      font-size: 36px;
+      font-size: 45px;
       font-weight: 700;
       margin: 0;
       letter-spacing: -0.5px;
     }}
     .f1-caption {{
       color: var(--text-muted);
-      font-size: 13px;
+      font-size: 16px;
       margin-top: 0.2rem;
     }}
     .panel {{
@@ -94,7 +95,7 @@ def css() -> str:
     }}
     .panel-title {{
       color: var(--text-muted);
-      font-size: 13px;
+      font-size: 16px;
       font-weight: 500;
       letter-spacing: 1.2px;
       text-transform: uppercase;
@@ -102,13 +103,13 @@ def css() -> str:
     }}
     .metric-number {{
       color: var(--text);
-      font-size: 30px;
+      font-size: 38px;
       font-weight: 500;
       line-height: 1.1;
     }}
     .metric-label {{
       color: var(--text-muted);
-      font-size: 12px;
+      font-size: 15px;
       margin-top: 0.25rem;
     }}
     .row-kv {{
@@ -117,7 +118,7 @@ def css() -> str:
       gap: 1rem;
       border-bottom: 1px solid var(--border);
       padding: 0.45rem 0;
-      font-size: 14px;
+      font-size: 18px;
     }}
     .row-kv span:first-child {{
       color: var(--text-muted);
@@ -130,7 +131,7 @@ def css() -> str:
       border: 1px solid currentColor;
       border-radius: 999px;
       display: inline-block;
-      font-size: 12px;
+      font-size: 15px;
       padding: 0.1rem 0.5rem;
       text-transform: uppercase;
     }}
@@ -152,20 +153,20 @@ def css() -> str:
     }}
     .sidebar-kpi-value {{
       color: var(--text);
-      font-size: 20px;
+      font-size: 25px;
       font-weight: 500;
       line-height: 1.2;
       font-feature-settings: "tnum" 1;
     }}
     .sidebar-kpi-label {{
       color: var(--text-dim);
-      font-size: 11px;
+      font-size: 14px;
       text-transform: uppercase;
       letter-spacing: 1px;
     }}
     .top-laps-header {{
       color: var(--text-muted);
-      font-size: 12px;
+      font-size: 15px;
       font-weight: 500;
       letter-spacing: 1px;
       text-transform: uppercase;
@@ -175,27 +176,27 @@ def css() -> str:
     }}
     .kpi-hero {{
       color: var(--text);
-      font-size: 48px;
+      font-size: 60px;
       font-weight: 700;
       line-height: 1.0;
       font-feature-settings: "tnum" 1;
     }}
     .kpi-hero-label {{
       color: var(--text-muted);
-      font-size: 12px;
+      font-size: 15px;
       text-transform: uppercase;
       letter-spacing: 1.2px;
       margin-top: 0.35rem;
     }}
     .section-title {{
       color: var(--text);
-      font-size: 20px;
+      font-size: 25px;
       font-weight: 600;
       margin: 0.25rem 0 0.15rem 0;
     }}
     .section-caption {{
       color: var(--text-muted);
-      font-size: 13px;
+      font-size: 16px;
       margin-bottom: 0.9rem;
     }}
     .accent {{

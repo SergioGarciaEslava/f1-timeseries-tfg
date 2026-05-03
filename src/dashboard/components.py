@@ -51,11 +51,6 @@ def kpis_hero(kpis: dict, metrics: pd.DataFrame, metadata: dict) -> None:
     from src.dashboard import copy as txt
 
     model_name = kpis.get("model_name", "unknown")
-    rmse = "-"
-    if not metrics.empty:
-        active = metrics.loc[metrics["model"] == model_name]
-        if not active.empty:
-            rmse = f"{float(active.iloc[0]['RMSE']):.3f}"
 
     cols = st.columns(3)
     items = [
@@ -64,7 +59,7 @@ def kpis_hero(kpis: dict, metrics: pd.DataFrame, metadata: dict) -> None:
             f"{kpis.get('anomaly_rate', 0.0):.2%}",
             tooltip_label(txt.KPI_TASA, "anomaly_score"),
         ),
-        (f"{model_name}  ·  RMSE {rmse}", tooltip_label(txt.KPI_MODELO, "RMSE")),
+        (f"{model_name}", tooltip_label(txt.KPI_MODELO, "RMSE")),
     ]
     for col, (value, label) in zip(cols, items):
         with col:
@@ -147,30 +142,6 @@ def panel_metricas(
         empty_state("No model metrics found.", "Run the training phase first.")
         return
 
-    model_name = metadata.get("best_model_name") or thresholds.get("model_name")
-    active = (
-        metrics.loc[metrics["model"] == model_name] if model_name else metrics.head(1)
-    )
-    if active.empty:
-        active = metrics.sort_values("RMSE").head(1)
-    row = active.iloc[0]
-    anomaly_count = int(
-        scores.get("is_anomaly", pd.Series(dtype=bool)).fillna(False).sum()
-    )
-    anomaly_rate = anomaly_count / len(scores) if len(scores) else 0
-
-    cols = st.columns(3)
-    metric_values = [
-        (tooltip_label("RMSE", "RMSE"), _format_number(row.get("RMSE"))),
-        (tooltip_label("MAE", "MAE"), _format_number(row.get("MAE"))),
-        (tooltip_label("Tasa anomalías", "anomaly_score"), f"{anomaly_rate:.2%}"),
-    ]
-    for col, (label, value) in zip(cols, metric_values):
-        with col:
-            st.markdown(
-                f'<div class="metric-number">{value}</div><div class="metric-label">{label}</div>',
-                unsafe_allow_html=True,
-            )
     st.dataframe(metrics.sort_values("RMSE"), use_container_width=True, hide_index=True)
 
 
