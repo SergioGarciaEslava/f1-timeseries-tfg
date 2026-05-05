@@ -33,12 +33,13 @@ class PipelineConfig:
     flow_version: str = "1.0.0"
     run_extract_phase: bool = False
     run_build_base_phase: bool = False
-    run_tsfel_selection_phase: bool = True
+    run_tsfel_selection_phase: bool = False
     run_build_final_phase: bool = True
     run_train_phase: bool = True
     run_evaluation_phase: bool = True
-    run_inspect_anomaly_phase: bool = False
+    run_inspect_anomaly_phase: bool = True
     run_explainability: bool = True
+    parallel_workers: int = 4
 
 
 FULL_GPS_BY_YEAR = {
@@ -340,9 +341,9 @@ class TsfelConfig:
     )
     selection_max_laps: int = 500
     max_nan_ratio: float = 0.20
-    correlation_threshold: float = 0.90
+    correlation_threshold: float = 0.80
     max_features: int = 30
-    min_mutual_info: float = 0.0005
+    min_mutual_info: float = 0.005
 
 
 @dataclass

@@ -218,9 +218,12 @@ pipeline.run_build_final_phase
 pipeline.run_train_phase
 pipeline.run_evaluation_phase
 pipeline.run_inspect_anomaly_phase
+pipeline.parallel_workers
 ```
 
 Ya no existe una fase global separada para Optuna ni para detección de anomalías. Ambas son subfases de entrenamiento.
+
+`pipeline.parallel_workers = 0` deja la fase final en modo secuencial, que es el valor seguro por defecto. Valores mayores que 1 activan el modo paralelo de la fase 4 usando procesos con `spawn`. En modo paralelo, la fase 4 lee `data/interim/base_dataset.parquet` por chunks acotados de vueltas completas para no cargar el dataset base entero en memoria.
 
 ### Extracción y señales
 

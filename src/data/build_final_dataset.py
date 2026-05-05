@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import gc
 import json
+import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Optional
 
 import pandas as pd
-import pyarrow as pa
-import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 import tsfel
 
@@ -20,6 +18,7 @@ from src.data.cleaning import normalizar_tipos_y_valores_faltantes
 from src.data.features import extraer_variables_tsfel_por_vuelta
 from src.data.parquet_io import (
     _EscritorParquetPorBloques,
+    _iterar_vueltas_desde_parquet,
 )
 from src.utils import imprimir_fase
 
@@ -29,8 +28,7 @@ SELECTED_TSFEL_FILE = (
     config.paths.feature_selection_dir / "selected_tsfel_features.json"
 )
 GC_INTERVAL_LAPS = 200
-WORKERS = min(6, __import__("os").cpu_count() or 4)
-LAPS_PER_CHUNK = 5000
+LAPS_PER_CHUNK = 20
 
 
 def cargar_variables_tsfel_seleccionadas() -> list[str] | None:
@@ -68,13 +66,17 @@ def construir_datos_finales_vuelta(
 
 
 def construir_dataset_final() -> Path | None:
-    """Construye el dataset final paralelizando TSFEL por chunks de vueltas."""
-    imprimir_fase("PHASE 4 - BUILD FINAL DATASET (PARALLEL)")
+    """Construye el dataset final y lo guarda por bloques en parquet."""
+    parallel_workers = max(0, config.pipeline.parallel_workers)
+    use_parallel = parallel_workers > 1
+    phase_mode = "PARALLEL" if use_parallel else "SEQUENTIAL"
+
+    imprimir_fase(f"PHASE 4 - BUILD FINAL DATASET ({phase_mode})")
     print(f"flow_version: {config.pipeline.flow_version}")
     print(
         f"Parametros: window_seconds={config.tsfel.window_seconds} | "
         f"step={config.tsfel.step} | sample_rate_hz={config.signal.sample_rate_hz} | "
-        f"workers={WORKERS} | laps_per_chunk={LAPS_PER_CHUNK}"
+        f"parallel_workers={parallel_workers} | laps_per_chunk={LAPS_PER_CHUNK}"
     )
 
     if not BASE_DATASET_FILE.exists():
@@ -87,51 +89,52 @@ def construir_dataset_final() -> Path | None:
         f"TSFEL features aplicadas: {n_selected if n_selected is not None else '(todas)'}"
     )
 
-    all_lap_uids = (
-        pd.read_parquet(BASE_DATASET_FILE, columns=["LapUID"])["LapUID"]
-        .drop_duplicates()
-        .tolist()
-    )
-    total_laps = len(all_lap_uids)
-    print(f"Vueltas totales a procesar: {total_laps:,}")
-
-    chunks = [
-        all_lap_uids[i : i + LAPS_PER_CHUNK]
-        for i in range(0, total_laps, LAPS_PER_CHUNK)
-    ]
-    print(f"Chunks: {len(chunks)} ({LAPS_PER_CHUNK} vueltas/chunk)")
-
-    temp_dir = config.paths.processed_data_dir / "_tsfel_temp"
-    temp_dir.mkdir(parents=True, exist_ok=True)
-
     processed_laps = 0
     column_count = 0
+    actual_workers = 0
 
-    try:
-        if WORKERS > 1 and total_laps > LAPS_PER_CHUNK:
+    if use_parallel:
+        print("Leyendo dataset base por chunks de vueltas para limitar memoria...")
+        total_laps = _contar_vueltas_desde_parquet(BASE_DATASET_FILE)
+        print(f"Vueltas totales a procesar: {total_laps:,}")
+
+        total_chunks = (total_laps + LAPS_PER_CHUNK - 1) // LAPS_PER_CHUNK
+        print(f"Chunks: {total_chunks} ({LAPS_PER_CHUNK} vueltas/chunk)")
+
+        temp_dir = config.paths.processed_data_dir / "_tsfel_temp"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
             processed_laps = _procesar_paralelo(
-                chunks=chunks,
+                base_file=BASE_DATASET_FILE,
                 temp_dir=temp_dir,
                 selected_features=selected_features,
-                n_selected=n_selected,
                 total_laps=total_laps,
+                total_chunks=total_chunks,
+                parallel_workers=parallel_workers,
             )
-        else:
-            processed_laps = _procesar_secuencial(
-                selected_features=selected_features,
-            )
-    except Exception:
+        except Exception:
+            _limpiar_temporales(temp_dir)
+            raise
+
+        if processed_laps == 0:
+            _limpiar_temporales(temp_dir)
+            print("No hay vueltas disponibles para construir el dataset final.")
+            return None
+
+        print(f"Concatenando {len(list(temp_dir.glob('chunk_*.parquet')))} chunks...")
+        _concatenar_chunks(temp_dir, FINAL_DATASET_FILE)
         _limpiar_temporales(temp_dir)
-        raise
+        actual_workers = parallel_workers
+    else:
+        print("Anadiendo TSFEL vuelta a vuelta...")
+        processed_laps = _procesar_secuencial(
+            selected_features=selected_features,
+        )
 
     if processed_laps == 0:
-        _limpiar_temporales(temp_dir)
         print("No hay vueltas disponibles para construir el dataset final.")
         return None
-
-    print(f"Concatenando {len(list(temp_dir.glob('chunk_*.parquet')))} chunks...")
-    _concatenar_chunks(temp_dir, FINAL_DATASET_FILE)
-    _limpiar_temporales(temp_dir)
 
     print(f"Dataset final guardado en: {FINAL_DATASET_FILE}")
 
@@ -154,7 +157,7 @@ def construir_dataset_final() -> Path | None:
             "n_columns": column_count,
             "n_tsfel_columns": n_tsfel_columns,
             "tsfel_features_applied": selected_features if selected_features else "all",
-            "workers": WORKERS,
+            "parallel_workers": actual_workers,
             "laps_per_chunk": LAPS_PER_CHUNK,
         },
     )
@@ -163,55 +166,139 @@ def construir_dataset_final() -> Path | None:
 
 
 def _procesar_paralelo(
-    chunks: list[list[str]],
+    base_file: Path,
     temp_dir: Path,
     selected_features: list[str] | None,
-    n_selected: int | None,
     total_laps: int,
+    total_chunks: int,
+    parallel_workers: int,
 ) -> int:
     """Procesa chunks de vueltas en paralelo."""
     tsfel_config = tsfel.get_features_by_domain("statistical")
     completed = 0
     total_processed = 0
+    mp_context = multiprocessing.get_context("spawn")
 
-    with ProcessPoolExecutor(max_workers=WORKERS) as executor:
+    def submit_chunk(
+        executor,
+        chunk_id: int,
+        chunk: list[str],
+        chunk_data: pd.DataFrame,
+    ):
+        output_file = temp_dir / f"chunk_{chunk_id:04d}.parquet"
+        future = executor.submit(
+            _procesar_chunk,
+            chunk,
+            chunk_data,
+            str(output_file),
+            selected_features,
+            tsfel_config,
+        )
+        return future, (chunk_id, len(chunk))
+
+    with ProcessPoolExecutor(
+        max_workers=parallel_workers,
+        mp_context=mp_context,
+    ) as executor:
         futures = {}
-        for i, chunk in enumerate(chunks):
-            chunk_id = i + 1
-            output_file = temp_dir / f"chunk_{chunk_id:04d}.parquet"
-            future = executor.submit(
-                _procesar_chunk,
-                chunk,
-                str(BASE_DATASET_FILE),
-                str(output_file),
-                selected_features,
-                tsfel_config,
-            )
-            futures[future] = (chunk_id, len(chunk))
+        chunk_iter = _iterar_chunks_vueltas_desde_parquet(
+            base_file,
+            laps_per_chunk=LAPS_PER_CHUNK,
+        )
 
-        for future in as_completed(futures):
-            chunk_id, chunk_size = futures[future]
+        for chunk_id, chunk, chunk_data in chunk_iter:
+            future, metadata = submit_chunk(executor, chunk_id, chunk, chunk_data)
+            futures[future] = metadata
+            if len(futures) >= parallel_workers:
+                break
+
+        while futures:
+            for future in as_completed(futures):
+                break
+            chunk_id, _chunk_size = futures[future]
+            del futures[future]
             try:
                 _, n_laps = future.result()
                 total_processed += n_laps
                 completed += 1
                 print(
-                    f"  Chunk {chunk_id}/{len(chunks)} listo "
-                    f"({completed}/{len(chunks)} completados, "
+                    f"  Chunk {chunk_id}/{total_chunks} listo "
+                    f"({completed}/{total_chunks} completados, "
                     f"~{total_processed:,}/{total_laps:,} vueltas)"
                 )
             except Exception as e:
-                print(f"  Chunk {chunk_id} fallo: {e}")
+                raise RuntimeError(f"Chunk {chunk_id} fallo en fase 4") from e
+
+            try:
+                next_chunk_id, next_chunk, next_chunk_data = next(chunk_iter)
+            except StopIteration:
+                continue
+            next_future, metadata = submit_chunk(
+                executor, next_chunk_id, next_chunk, next_chunk_data
+            )
+            futures[next_future] = metadata
 
     return total_processed
+
+
+def _contar_vueltas_desde_parquet(parquet_file: Path) -> int:
+    """Cuenta vueltas completas leyendo solo la columna LapUID por lotes."""
+    parquet = pq.ParquetFile(parquet_file)
+    total_laps = 0
+    current_lap_uid = None
+
+    for batch in parquet.iter_batches(
+        batch_size=50_000,
+        columns=["LapUID"],
+    ):
+        lap_uids = batch.column(0).to_pylist()
+        for lap_uid in lap_uids:
+            if current_lap_uid is None or lap_uid != current_lap_uid:
+                total_laps += 1
+                current_lap_uid = lap_uid
+
+    return total_laps
+
+
+def _iterar_chunks_vueltas_desde_parquet(
+    parquet_file: Path,
+    laps_per_chunk: int,
+):
+    """Genera chunks acotados de vueltas completas desde parquet."""
+    if laps_per_chunk <= 0:
+        raise ValueError("laps_per_chunk debe ser mayor que cero")
+
+    chunk_id = 1
+    chunk_lap_uids: list[str] = []
+    chunk_lap_data: list[pd.DataFrame] = []
+
+    for lap_uid, lap_data in _iterar_vueltas_desde_parquet(parquet_file):
+        chunk_lap_uids.append(lap_uid)
+        chunk_lap_data.append(lap_data)
+
+        if len(chunk_lap_uids) < laps_per_chunk:
+            continue
+
+        yield chunk_id, chunk_lap_uids, pd.concat(
+            chunk_lap_data,
+            ignore_index=True,
+        )
+        chunk_id += 1
+        chunk_lap_uids = []
+        chunk_lap_data = []
+        gc.collect()
+
+    if chunk_lap_uids:
+        yield chunk_id, chunk_lap_uids, pd.concat(
+            chunk_lap_data,
+            ignore_index=True,
+        )
 
 
 def _procesar_secuencial(
     selected_features: list[str] | None,
 ) -> int:
     """Procesa todas las vueltas secuencialmente (fallback para pocas vueltas)."""
-    from src.data.parquet_io import _iterar_vueltas_desde_parquet
-
     tsfel_config = tsfel.get_features_by_domain("statistical")
     writer = _EscritorParquetPorBloques(FINAL_DATASET_FILE)
     processed_laps = 0
@@ -247,7 +334,7 @@ def _procesar_secuencial(
 
 def _procesar_chunk(
     lap_uids: list[str],
-    base_file: str,
+    lap_data: pd.DataFrame,
     output_file: str,
     selected_features: list[str] | None,
     tsfel_config: dict,
@@ -255,14 +342,6 @@ def _procesar_chunk(
     """Worker: procesa un chunk de vueltas y escribe a parquet temporal."""
     writer = _EscritorParquetPorBloques(Path(output_file))
     n_laps = 0
-
-    try:
-        lap_data = pd.read_parquet(
-            base_file,
-            filters=[("LapUID", "in", lap_uids)],
-        )
-    except Exception:
-        lap_data = pd.DataFrame()
 
     if lap_data.empty:
         writer.finalizar()
@@ -275,8 +354,9 @@ def _procesar_chunk(
             )
             writer.escribir(final_lap)
             n_laps += 1
-        except Exception:
-            pass
+        except Exception as error:
+            print(f"  Vuelta {lap_uid} descartada en fase 4 (TSFEL: {error})")
+            continue
 
     writer.finalizar()
     return output_file, n_laps
