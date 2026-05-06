@@ -23,20 +23,20 @@ interface TelemetryMiniChartProps {
 }
 
 const TELEMETRY_COLORS = {
-  actual: 'var(--series-actual)',
-  reference: 'var(--series-reference)',
-  predicted: 'var(--series-predicted)',
-  error: 'var(--severity-high)',
-  score: 'var(--score-high)',
-  warningOverlay: 'var(--anomaly-overlay-warning)',
-  highOverlay: 'var(--anomaly-overlay-high)',
-  thresholdHigh: 'var(--severity-high)',
-  thresholdWarning: 'var(--severity-warning)',
-  cursorHover: 'rgba(246, 241, 232, 0.58)',
-  cursorSelected: 'var(--text)',
-  grid: 'rgba(246, 241, 232, 0.075)',
-  text: 'var(--text-muted)',
-  textDim: 'var(--text-dim)',
+  actual: '#B3261E',
+  reference: '#2563EB',
+  predicted: '#7C3AED',
+  error: '#B3261E',
+  score: '#B3261E',
+  warningOverlay: 'rgba(234, 88, 12, 0.12)',
+  highOverlay: 'rgba(196, 0, 0, 0.14)',
+  thresholdHigh: '#C40000',
+  thresholdWarning: '#EA580C',
+  cursorHover: 'rgba(15, 23, 42, 0.34)',
+  cursorSelected: '#0F172A',
+  grid: 'rgba(15, 23, 42, 0.10)',
+  text: '#475569',
+  textDim: '#64748B',
 };
 
 type SeverityKey = 'high' | 'warning';
@@ -116,7 +116,7 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
       customdata,
       line: { color: colorActual, width: isScorePlot ? 3 : isErrorPlot ? 2.4 : 2.6, shape: yCol === 'Brake' ? 'hv' : 'linear' },
       fill: isScorePlot ? 'tozeroy' : undefined,
-      fillcolor: isScorePlot ? 'rgba(255, 45, 32, 0.22)' : undefined,
+      fillcolor: isScorePlot ? 'rgba(196, 0, 0, 0.12)' : undefined,
       hoverinfo: 'none',
     } as Partial<Plotly.PlotData>,
   ];

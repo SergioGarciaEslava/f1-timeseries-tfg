@@ -15,6 +15,7 @@ from src.config import config
 from src.train.cross_validation import validar_con_group_kfold
 from src.train.data_loading import (
     FINAL_DATASET_FILE,
+    SPLIT_INFO_FILE,
     cargar_metadatos_division,
     cargar_tabla_division,
     dividir_por_vuelta,
@@ -82,6 +83,7 @@ def _ejecutar_deteccion_anomalias(
             "warning_quantile": float(config.anomaly.warning_quantile),
             "threshold": float(threshold),
             "visual_warning_threshold": float(visual_warning_threshold),
+            "report_min_sample_in_lap": int(config.anomaly.report_min_sample_in_lap),
             "source_split": "train",
             "scored_samples": int(summary.total_samples),
             "scored_years": sorted(summary.scored_years),
@@ -90,6 +92,58 @@ def _ejecutar_deteccion_anomalias(
     print(f"Anomalias totales: {summary.total_anomalies} / {summary.total_samples}")
     print(f"Umbral warning visual: {visual_warning_threshold:.6f}")
     print(f"Umbral anomalia: {threshold:.6f}")
+
+
+def ejecutar_deteccion_anomalias_guardada() -> None:
+    """Regenera anomalias usando el modelo, contrato y split ya persistidos."""
+    imprimir_fase("PHASE 6B - ANOMALY DETECTION")
+
+    metadata_file = config.paths.models_dir / "model_metadata.json"
+    contract_file = config.paths.models_dir / "feature_columns.json"
+    required_files = [metadata_file, contract_file, SPLIT_INFO_FILE]
+    missing_files = [str(path) for path in required_files if not path.exists()]
+    if missing_files:
+        print("Deteccion de anomalias omitida. Faltan artefactos:")
+        for path in missing_files:
+            print(f"  - {path}")
+        return
+
+    with open(metadata_file, "r", encoding="utf-8") as file:
+        metadata = json.load(file)
+    with open(contract_file, "r", encoding="utf-8") as file:
+        contrato = json.load(file)
+    with open(SPLIT_INFO_FILE, "r", encoding="utf-8") as file:
+        split_info = json.load(file)
+
+    model_name = str(metadata.get("best_model_name", "")).strip()
+    if not model_name:
+        print(
+            "Deteccion de anomalias omitida. model_metadata.json no tiene best_model_name."
+        )
+        return
+
+    sampled_train_laps = split_info.get("sampled_train_laps") or split_info.get(
+        "train_laps"
+    )
+    if not sampled_train_laps:
+        print("Deteccion de anomalias omitida. train_test_laps.json no tiene train.")
+        return
+
+    model = cargar_modelo(model_name)
+    if model is None:
+        return
+
+    from src.train import detect_anomalies as _da
+
+    train_columns = _da.construir_columnas_puntuacion_con_contrato(contrato)
+    train_data = cargar_tabla_division(sampled_train_laps, train_columns)
+    x_train, y_train, _ = _da.construir_entradas_puntuacion_con_contrato(
+        train_data, contrato
+    )
+    del train_data
+    gc.collect()
+
+    _ejecutar_deteccion_anomalias(model_name, model, x_train, y_train, contrato)
 
 
 def ejecutar_entrenamiento() -> None:

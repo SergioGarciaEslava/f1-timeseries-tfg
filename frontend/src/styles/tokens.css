@@ -1,55 +1,55 @@
 :root {
-  /* Base warm dark */
-  --bg: #12100E;
-  --surface: #1A1815;
-  --surface-2: #211D19;
-  --surface-3: #2A241F;
-  --border: rgba(250, 249, 246, 0.10);
-  --border-strong: rgba(250, 249, 246, 0.18);
+  /* Base F1 technical light */
+  --bg: #FFFFFF;
+  --surface: #F8FAFC;
+  --surface-2: #EEF2F6;
+  --surface-3: #E2E8F0;
+  --border: #CBD5E1;
+  --border-strong: #94A3B8;
 
-  --text: #F6F1E8;
-  --text-muted: #B5ADA1;
-  --text-dim: #8F877C;
+  --text: #0F172A;
+  --text-muted: #475569;
+  --text-dim: #64748B;
 
   /* Track / base */
-  --track-shadow: #3A342D;
-  --track-base: #D8D0C0;
-  --track-outer: #080706;
-  --track-asphalt: #25201B;
-  --track-edge: rgba(246, 241, 232, 0.42);
-  --track-line: #E1D7C5;
+  --track-shadow: #CBD5E1;
+  --track-base: #D1D5DB;
+  --track-outer: #E5E7EB;
+  --track-asphalt: #1F2937;
+  --track-edge: rgba(15, 23, 42, 0.34);
+  --track-line: #1F2937;
 
   /* Score scale */
-  --score-low: #00B8D9;
-  --score-medium: #FFB000;
-  --score-high: #FF2D20;
-  --focus-soft: rgba(246, 241, 232, 0.18);
+  --score-low: #FACC15;
+  --score-medium: #EA580C;
+  --score-high: #C40000;
+  --focus-soft: rgba(225, 6, 0, 0.16);
 
   /* Severity */
-  --severity-normal: #20C997;
-  --severity-warning: #FFB000;
-  --severity-high: #FF2D20;
-  --severity-warning-strong: rgba(255, 176, 0, 0.72);
-  --severity-high-strong: rgba(255, 45, 32, 0.78);
+  --severity-normal: #087F5B;
+  --severity-warning: #EA580C;
+  --severity-high: #C40000;
+  --severity-warning-strong: rgba(234, 88, 12, 0.72);
+  --severity-high-strong: rgba(196, 0, 0, 0.78);
 
-  --severity-normal-soft: rgba(32, 201, 151, 0.18);
-  --severity-warning-soft: rgba(255, 176, 0, 0.20);
-  --severity-high-soft: rgba(255, 45, 32, 0.20);
+  --severity-normal-soft: rgba(8, 127, 91, 0.12);
+  --severity-warning-soft: rgba(234, 88, 12, 0.14);
+  --severity-high-soft: rgba(196, 0, 0, 0.13);
 
-  --severity-normal-border: rgba(32, 201, 151, 0.68);
-  --severity-warning-border: rgba(255, 176, 0, 0.72);
-  --severity-high-border: rgba(255, 45, 32, 0.76);
+  --severity-normal-border: rgba(8, 127, 91, 0.42);
+  --severity-warning-border: rgba(234, 88, 12, 0.46);
+  --severity-high-border: rgba(196, 0, 0, 0.48);
 
-  /* Telemetry semantic - vivid for instant differentiation */
-  --series-actual: #E53935;
-  --series-reference: #2D9CFF;
-  --series-predicted: #B07CFF;
-  --anomaly-overlay-warning: rgba(255, 176, 0, 0.24);
-  --anomaly-overlay-high: rgba(255, 45, 32, 0.32);
+  /* Telemetry semantic - high contrast on light charts */
+  --series-actual: #B3261E;
+  --series-reference: #2563EB;
+  --series-predicted: #7C3AED;
+  --anomaly-overlay-warning: rgba(234, 88, 12, 0.12);
+  --anomaly-overlay-high: rgba(196, 0, 0, 0.15);
 
   /* Optional accents */
-  --accent-soft: #B89C72;
-  --info-soft: #7FBBC2;
+  --accent-soft: #E10600;
+  --info-soft: #0F766E;
 
   /* Legacy aliases (keep prior usages working) */
   --danger: var(--severity-high);

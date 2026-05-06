@@ -9,7 +9,7 @@ It consumes static JSON files exported by the Python backend to provide a fast, 
 - **React 18 + Vite** for fast compilation.
 - **TypeScript** for strong typing of telemetry data.
 - **Plotly.js** for high-performance synchronized telemetry charts.
-- **Pure CSS** with CSS variables for a "warm dark" native aesthetic.
+- **Pure CSS** with CSS variables for a technical light F1-inspired aesthetic.
 - **SVG circuit map** colored by anomaly score intensity, with sample-level hover/click synchronization.
 
 ## How it works
@@ -36,13 +36,15 @@ npm run dev
 
 ## Aesthetic Guidelines
 
-- **Warp/Airtable inspired**: Warm dark mode (`#151412` surface, `#FAF9F6` text).
-- **Sobriety**: No glowing elements, no cyberpunk fonts, no generic "SaaS" shadows.
+- **F1 technical light**: white/light-gray background, white panels, thin neutral borders, and restrained shadows.
+- **Sobriety**: red is an accent, not a background. Avoid glowing elements, cyberpunk fonts, or decorative gradients.
 - **Colors**:
-  - Red (`#B3261E`) exclusively for High anomalies or the main target line.
-  - Yellow (`#D9A441`) exclusively for Warnings or thresholds.
-  - Mint (`#A8D8C4`) for Normal/Ok.
-  - Purple (`#8E7AB5`) for SHAP/Explainability.
+  - F1 red (`#E10600`) for brand accent, High anomalies, and the main target line.
+  - Technical blue (`#2563EB`) for reference telemetry.
+  - Orange (`#EA580C`) for Warnings and thresholds.
+  - Yellow (`#FACC15`) for low circuit score intensity.
+  - Green (`#087F5B`) for Normal/Ok.
+  - Purple (`#7C3AED`) for predicted/explainability signals.
 
 ## Future Work (Phase 3)
 
