@@ -40,6 +40,38 @@ PREDICTIONS_FILE = config.paths.artifacts_dir / "test_predictions.parquet"
 CV_RESULTS_FILE = config.paths.artifacts_dir / "cv_results.csv"
 
 
+def _seleccionar_mejor_modelo(
+    best_params: dict[str, dict],
+    cv_df: pd.DataFrame,
+    metrics_df: pd.DataFrame,
+) -> tuple[str, str, float]:
+    """Elige el mejor modelo priorizando CV de Optuna > CV clásico > test set."""
+    if config.train.run_optuna and best_params:
+        optuna_scores = {
+            name: info["best_rmse_cv"]
+            for name, info in best_params.items()
+            if "best_rmse_cv" in info
+        }
+        if optuna_scores:
+            best_model_name = min(optuna_scores, key=optuna_scores.get)
+            return best_model_name, "RMSE_CV_optuna", optuna_scores[best_model_name]
+
+    if config.train.run_cv and not cv_df.empty:
+        cv_rmse_mean = cv_df.groupby("model")["RMSE"].mean()
+        return (
+            str(cv_rmse_mean.idxmin()),
+            "RMSE_CV_mean",
+            float(cv_rmse_mean.min()),
+        )
+
+    sorted_metrics = metrics_df.sort_values("RMSE")
+    return (
+        str(sorted_metrics.iloc[0]["model"]),
+        "RMSE_test",
+        float(sorted_metrics.iloc[0]["RMSE"]),
+    )
+
+
 def _ejecutar_deteccion_anomalias(
     model_name: str,
     model,
@@ -291,15 +323,9 @@ def ejecutar_entrenamiento() -> None:
     predictions.to_parquet(PREDICTIONS_FILE, index=False)
     print(metrics_df.to_string(index=False))
 
-    if config.train.run_cv and not cv_df.empty:
-        cv_rmse_mean = cv_df.groupby("model")["RMSE"].mean()
-        best_model_name = str(cv_rmse_mean.idxmin())
-        best_model_metric = "RMSE_CV_mean"
-        best_model_metric_value = float(cv_rmse_mean.min())
-    else:
-        best_model_name = str(metrics_df.iloc[0]["model"])
-        best_model_metric = "RMSE_test"
-        best_model_metric_value = float(metrics_df.iloc[0]["RMSE"])
+    best_model_name, best_model_metric, best_model_metric_value = (
+        _seleccionar_mejor_modelo(best_params, cv_df, metrics_df)
+    )
 
     print(f"Guardando metadatos del mejor modelo: {best_model_name}")
     model_metadata = {
