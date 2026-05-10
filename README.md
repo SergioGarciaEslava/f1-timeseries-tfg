@@ -20,7 +20,7 @@ Construir un pipeline reproducible que:
 6. optimice hiperparámetros con Optuna dentro del entrenamiento,
 7. detecte anomalías por residual sobre las predicciones del modelo,
 8. genere explicabilidad SHAP offline para el modelo activo,
-9. visualice anomalías, telemetría, métricas y SHAP en un dashboard Streamlit.
+9. visualice anomalías, telemetría, métricas y SHAP en un dashboard exportado a React.
 
 ## Decisiones metodológicas fijas
 
@@ -46,16 +46,25 @@ Construir un pipeline reproducible que:
 ```text
 f1-timeseries-tfg/
 ├── main.py
-├── app.py
-├── pyproject.toml
+├── frontend/
+│   ├── public/
+│   │   └── data/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── data/
+│   │   ├── styles/
+│   │   ├── utils/
+│   │   ├── App.tsx
+│   │   └── main.tsx
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── index.html
 ├── src/
 │   ├── utils.py
-│   ├── dashboard/
+│   ├── export/
 │   │   ├── data.py
-│   │   ├── selectors.py
-│   │   ├── charts.py
-│   │   ├── components.py
-│   │   └── styles.py
+│   │   ├── export_react.py
+│   │   └── __init__.py
 │   ├── data/
 │   │   ├── extraction.py
 │   │   ├── build_base.py
@@ -104,7 +113,7 @@ flowchart TD
     E4 --> G[Phase 7: src/train/explain_model.py]
     E3 --> F[Phase 6: src/train/evaluate_models.py]
     E4 --> H[Phase 8: src/train/inspect_anomalies.py]
-    E4 --> I[Dashboard: app.py]
+    E4 --> I[Phase 8: src/export/export_react.py]
     G --> I
 ```
 
@@ -179,9 +188,9 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
   - Carga del parquet final solo las `LapUID` necesarias para dibujar.
   - Guarda plots y CSV de inspección.
 
-- `src/dashboard/`
-  - Lee artefactos ya generados y monta el dashboard Streamlit.
-  - Carga telemetría por `LapUID` desde `final_dataset.parquet` con filtro pyarrow y columnas mínimas.
+- `src/export/`
+  - Exporta artefactos en JSON para consumirlos de forma estática desde el frontend React.
+  - Genera un archivo de estado global, un índice de vueltas y un JSON por cada vuelta anómala que consolida telemetría, predicciones y SHAP.
   - No entrena modelos, no recalcula anomalías y no calcula SHAP en runtime.
 
 - `main.py`
@@ -387,6 +396,11 @@ El umbral se calcula sobre residuos de train. Esa decisión evita usar informaci
   - `data/artifacts/anomaly/plots/*_track.png`
   - `data/artifacts/anomaly/inspected_anomalies_summary.csv`
 
+- Phase 9, exportación React:
+  - `frontend/public/data/global_state.json`
+  - `frontend/public/data/laps_index.json`
+  - `frontend/public/data/laps/*.json`
+
 ## Ejecución
 
 Instala o sincroniza dependencias:
@@ -407,13 +421,15 @@ Ejecuta tests:
 uv run python -m unittest
 ```
 
-Lanza el dashboard:
+El dashboard ahora está construido en React y Vite y consume JSONs pregenerados por la fase de exportación (`export_react_phase`). Para levantarlo:
 
 ```bash
-uv run streamlit run app.py
+cd frontend
+npm install
+npm run dev
 ```
 
-El dashboard consume los artefactos persistidos en `data/artifacts/` y `data/processed/final_dataset.parquet`. Si falta SHAP o los artefactos todavía no están enriquecidos, muestra estados vacíos o degradados; no fabrica datos.
+El dashboard consume los artefactos exportados a `frontend/public/data/`. Si falta SHAP o los artefactos todavía no están generados, muestra estados vacíos o degradados; no fabrica datos.
 
 Formatea Python tocado:
 
@@ -560,24 +576,19 @@ La salida ayuda a explicar dónde aparece el residual alto:
 - mapa del trazado si existen `X` e `Y`;
 - CSV con la referencia usada y el motivo del matching.
 
-## Dashboard Streamlit
+## Dashboard React
 
-El dashboard se lanza fuera del pipeline:
-
-```bash
-uv run streamlit run app.py
-```
+El dashboard original de Streamlit ha sido migrado a un frontend SPA (Single Page Application) moderno con React y Vite (`frontend/`).
 
 Pantallas y paneles principales:
-
-- filtros por año, GP, piloto, vuelta y muestra anómala;
-- mapa del circuito con coordenadas reales `X`/`Y` y anomalías superpuestas;
+- filtros por año, GP, piloto, vuelta y muestra anómala (índice en sidebar);
+- mapa del circuito con coordenadas reales `X`/`Y` y anomalías superpuestas en SVG;
 - panel de anomalía seleccionada con `y_true`, `y_hat`, error firmado, score y umbrales;
-- métricas del modelo activo y tabla de modelos;
-- SHAP local si existen artefactos de explicabilidad;
-- telemetría sincronizada (`Speed`, `Throttle`, `Brake`, `RPM`, `prediction_error`).
+- métricas del modelo activo y KPIs globales;
+- paneles SHAP local y global si existen artefactos de explicabilidad;
+- gráfica sincronizada de telemetría usando Recharts (`Speed`, `Throttle`, `Brake`, `RPM`, `prediction_error`, `Distance`).
 
-La app lee `final_dataset.parquet` filtrando por `LapUID` y proyectando solo columnas necesarias. Si falta `data/artifacts/explainability/`, el panel SHAP muestra un estado vacío.
+La app consume los artefactos de datos exportados durante el pipeline. No tiene lógica de backend, con lo que es completamente estática y ultrarrápida.
 
 ## Problemas de memoria resueltos
 
