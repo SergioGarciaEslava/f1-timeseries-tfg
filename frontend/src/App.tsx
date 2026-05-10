@@ -73,21 +73,28 @@ function App() {
       ) : (
         <div className="dashboard-content">
           <section className="lap-insight-grid">
-            <div className="panel panel--flush map-panel">
-              <div className="section-header">
-                <div className="panel-kicker">Circuit map</div>
-                <div className="section-header__meta">
-                  {activeLapDetail.metadata.Driver} · Lap {activeLapDetail.metadata.LapNumber}
+            <div className="flex-col gap-md" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+              <div className="panel panel--flush map-panel" style={{ flex: '0 0 auto' }}>
+                <div className="section-header">
+                  <div className="panel-kicker">Circuit map</div>
+                  <div className="section-header__meta">
+                    {activeLapDetail.metadata.Driver} · Lap {activeLapDetail.metadata.LapNumber}
+                  </div>
+                </div>
+                <div className="map-panel__canvas" style={{ minHeight: '450px' }}>
+                  <CircuitAnomalyMap
+                    telemetry={activeLapDetail.telemetry}
+                    selectedSample={selectedSample}
+                    hoverSample={hoverSample}
+                    onHoverSample={setHoverSample}
+                    onSelectSample={setSelectedSample}
+                  />
                 </div>
               </div>
-              <div className="map-panel__canvas">
-                <CircuitAnomalyMap
-                  telemetry={activeLapDetail.telemetry}
-                  selectedSample={selectedSample}
-                  hoverSample={hoverSample}
-                  onHoverSample={setHoverSample}
-                  onSelectSample={setSelectedSample}
-                />
+              
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--spacing-md)' }}>
+                <ExplainabilityPanel shapLocal={activeLapDetail.selected_anomaly?.shap_local || []} />
+                <GlobalExplainabilityPanel shapGlobal={globalState?.shap_global || []} />
               </div>
             </div>
 
@@ -98,8 +105,6 @@ function App() {
                 referenceMetadata={activeLapDetail.reference_metadata}
               />
               <ModelMetricsPanel globalState={globalState!} />
-              <GlobalExplainabilityPanel shapGlobal={globalState?.shap_global || []} />
-              <ExplainabilityPanel shapLocal={activeLapDetail.selected_anomaly?.shap_local || []} />
             </aside>
           </section>
 
