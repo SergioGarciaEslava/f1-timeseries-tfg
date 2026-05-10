@@ -15,6 +15,7 @@ from src.config import config
 from src.train.cross_validation import validar_con_group_kfold
 from src.train.data_loading import (
     FINAL_DATASET_FILE,
+    SPLIT_INFO_FILE,
     cargar_metadatos_division,
     cargar_tabla_division,
     dividir_por_vuelta,
@@ -37,6 +38,38 @@ METRICS_CSV_FILE = config.paths.artifacts_dir / "model_results.csv"
 METRICS_JSON_FILE = config.paths.artifacts_dir / "model_results.json"
 PREDICTIONS_FILE = config.paths.artifacts_dir / "test_predictions.parquet"
 CV_RESULTS_FILE = config.paths.artifacts_dir / "cv_results.csv"
+
+
+def _seleccionar_mejor_modelo(
+    best_params: dict[str, dict],
+    cv_df: pd.DataFrame,
+    metrics_df: pd.DataFrame,
+) -> tuple[str, str, float]:
+    """Elige el mejor modelo priorizando CV de Optuna > CV clásico > test set."""
+    if config.train.run_optuna and best_params:
+        optuna_scores = {
+            name: info["best_rmse_cv"]
+            for name, info in best_params.items()
+            if "best_rmse_cv" in info
+        }
+        if optuna_scores:
+            best_model_name = min(optuna_scores, key=optuna_scores.get)
+            return best_model_name, "RMSE_CV_optuna", optuna_scores[best_model_name]
+
+    if config.train.run_cv and not cv_df.empty:
+        cv_rmse_mean = cv_df.groupby("model")["RMSE"].mean()
+        return (
+            str(cv_rmse_mean.idxmin()),
+            "RMSE_CV_mean",
+            float(cv_rmse_mean.min()),
+        )
+
+    sorted_metrics = metrics_df.sort_values("RMSE")
+    return (
+        str(sorted_metrics.iloc[0]["model"]),
+        "RMSE_test",
+        float(sorted_metrics.iloc[0]["RMSE"]),
+    )
 
 
 def _ejecutar_deteccion_anomalias(
@@ -82,6 +115,7 @@ def _ejecutar_deteccion_anomalias(
             "warning_quantile": float(config.anomaly.warning_quantile),
             "threshold": float(threshold),
             "visual_warning_threshold": float(visual_warning_threshold),
+            "report_min_sample_in_lap": int(config.anomaly.report_min_sample_in_lap),
             "source_split": "train",
             "scored_samples": int(summary.total_samples),
             "scored_years": sorted(summary.scored_years),
@@ -90,6 +124,58 @@ def _ejecutar_deteccion_anomalias(
     print(f"Anomalias totales: {summary.total_anomalies} / {summary.total_samples}")
     print(f"Umbral warning visual: {visual_warning_threshold:.6f}")
     print(f"Umbral anomalia: {threshold:.6f}")
+
+
+def ejecutar_deteccion_anomalias_guardada() -> None:
+    """Regenera anomalias usando el modelo, contrato y split ya persistidos."""
+    imprimir_fase("PHASE 6B - ANOMALY DETECTION")
+
+    metadata_file = config.paths.models_dir / "model_metadata.json"
+    contract_file = config.paths.models_dir / "feature_columns.json"
+    required_files = [metadata_file, contract_file, SPLIT_INFO_FILE]
+    missing_files = [str(path) for path in required_files if not path.exists()]
+    if missing_files:
+        print("Deteccion de anomalias omitida. Faltan artefactos:")
+        for path in missing_files:
+            print(f"  - {path}")
+        return
+
+    with open(metadata_file, "r", encoding="utf-8") as file:
+        metadata = json.load(file)
+    with open(contract_file, "r", encoding="utf-8") as file:
+        contrato = json.load(file)
+    with open(SPLIT_INFO_FILE, "r", encoding="utf-8") as file:
+        split_info = json.load(file)
+
+    model_name = str(metadata.get("best_model_name", "")).strip()
+    if not model_name:
+        print(
+            "Deteccion de anomalias omitida. model_metadata.json no tiene best_model_name."
+        )
+        return
+
+    sampled_train_laps = split_info.get("sampled_train_laps") or split_info.get(
+        "train_laps"
+    )
+    if not sampled_train_laps:
+        print("Deteccion de anomalias omitida. train_test_laps.json no tiene train.")
+        return
+
+    model = cargar_modelo(model_name)
+    if model is None:
+        return
+
+    from src.train import detect_anomalies as _da
+
+    train_columns = _da.construir_columnas_puntuacion_con_contrato(contrato)
+    train_data = cargar_tabla_division(sampled_train_laps, train_columns)
+    x_train, y_train, _ = _da.construir_entradas_puntuacion_con_contrato(
+        train_data, contrato
+    )
+    del train_data
+    gc.collect()
+
+    _ejecutar_deteccion_anomalias(model_name, model, x_train, y_train, contrato)
 
 
 def ejecutar_entrenamiento() -> None:
@@ -237,15 +323,9 @@ def ejecutar_entrenamiento() -> None:
     predictions.to_parquet(PREDICTIONS_FILE, index=False)
     print(metrics_df.to_string(index=False))
 
-    if config.train.run_cv and not cv_df.empty:
-        cv_rmse_mean = cv_df.groupby("model")["RMSE"].mean()
-        best_model_name = str(cv_rmse_mean.idxmin())
-        best_model_metric = "RMSE_CV_mean"
-        best_model_metric_value = float(cv_rmse_mean.min())
-    else:
-        best_model_name = str(metrics_df.iloc[0]["model"])
-        best_model_metric = "RMSE_test"
-        best_model_metric_value = float(metrics_df.iloc[0]["RMSE"])
+    best_model_name, best_model_metric, best_model_metric_value = (
+        _seleccionar_mejor_modelo(best_params, cv_df, metrics_df)
+    )
 
     print(f"Guardando metadatos del mejor modelo: {best_model_name}")
     model_metadata = {

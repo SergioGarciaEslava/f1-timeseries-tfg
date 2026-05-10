@@ -4,11 +4,71 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 
 from src.train import detect_anomalies
 
 
 class DetectAnomaliesTests(unittest.TestCase):
+    def test_normalizar_schema_resultados_puntuacion_estabiliza_enteros_por_lote(self):
+        bloque_int8 = pd.DataFrame(
+            {
+                "Year": pd.Series([2025], dtype="int16"),
+                "GP": ["Spain"],
+                "Driver": ["ALO"],
+                "LapUID": ["lap_1"],
+                "LapNumber": pd.Series([4], dtype="int8"),
+                "SampleInLap": pd.Series([10], dtype="int8"),
+                "RowIndex": pd.Series([1], dtype="int64"),
+                "split": ["scored"],
+                "y_true": pd.Series([75.0], dtype="float32"),
+                "y_hat": [74.0],
+                "prediction_error": [-1.0],
+                "absolute_error": [1.0],
+                "residual": [1.0],
+                "anomaly_score": [1.0],
+                "threshold": [2.0],
+                "visual_warning_threshold": [1.5],
+                "is_anomaly": [False],
+                "severity": ["normal"],
+            }
+        )
+        bloque_int16 = bloque_int8.copy()
+        bloque_int16["SampleInLap"] = pd.Series([200], dtype="int16")
+
+        schema_1 = pa.Table.from_pandas(
+            detect_anomalies.normalizar_schema_resultados_puntuacion(bloque_int8),
+            preserve_index=False,
+        ).schema
+        schema_2 = pa.Table.from_pandas(
+            detect_anomalies.normalizar_schema_resultados_puntuacion(bloque_int16),
+            preserve_index=False,
+        ).schema
+
+        self.assertEqual(schema_1, schema_2)
+
+    def test_columnas_puntuacion_incluyen_features_target_y_metadata(self):
+        contrato = {
+            "target_column": "y_delta_d_1s",
+            "training_columns": ["Speed", "GP", "Year", "SampleInLap"],
+        }
+
+        columns = detect_anomalies.construir_columnas_puntuacion_con_contrato(contrato)
+
+        self.assertEqual(
+            columns,
+            [
+                "Speed",
+                "GP",
+                "Year",
+                "SampleInLap",
+                "y_delta_d_1s",
+                "Driver",
+                "LapUID",
+                "LapNumber",
+            ],
+        )
+
     def test_iterar_tablas_puntuacion_lee_todos_los_anios_sin_filtro_train(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             dataset_file = Path(temp_dir) / "final_dataset.parquet"

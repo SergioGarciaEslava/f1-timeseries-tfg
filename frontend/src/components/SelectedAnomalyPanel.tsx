@@ -1,0 +1,137 @@
+import React from 'react';
+import { TelemetrySample, ReferenceMetadata } from '../data/types';
+import { formatNumber } from '../utils/formatters';
+import { SeverityBadge } from './SeverityBadge';
+
+interface SelectedAnomalyPanelProps {
+  sample: TelemetrySample | undefined;
+  referenceTelemetry: TelemetrySample[];
+  referenceMetadata: ReferenceMetadata | null;
+}
+
+const SIGNALS: Array<{ key: keyof TelemetrySample; label: string; unit: string }> = [
+  { key: 'Speed', label: 'Speed', unit: 'km/h' },
+  { key: 'Throttle', label: 'Throttle', unit: '%' },
+  { key: 'Brake', label: 'Brake', unit: '' },
+  { key: 'RPM', label: 'RPM', unit: 'rpm' },
+];
+
+function findReferenceSample(
+  sample: TelemetrySample | undefined,
+  referenceTelemetry: TelemetrySample[],
+) {
+  if (!sample || sample.Distance === null || sample.Distance === undefined) return undefined;
+
+  let nearest: TelemetrySample | undefined;
+  let nearestDelta = Number.POSITIVE_INFINITY;
+  referenceTelemetry.forEach(referenceSample => {
+    if (referenceSample.Distance === null || referenceSample.Distance === undefined) return;
+    const delta = Math.abs(referenceSample.Distance - sample.Distance);
+    if (delta < nearestDelta) {
+      nearest = referenceSample;
+      nearestDelta = delta;
+    }
+  });
+
+  return nearest;
+}
+
+function severityColor(severity: string | undefined) {
+  const normalized = severity?.toLowerCase();
+  if (normalized === 'high') return 'var(--severity-high)';
+  if (normalized === 'warning') return 'var(--severity-warning)';
+  return 'var(--severity-normal)';
+}
+
+export const SelectedAnomalyPanel: React.FC<SelectedAnomalyPanelProps> = ({
+  sample,
+  referenceTelemetry,
+  referenceMetadata,
+}) => {
+  const referenceSample = findReferenceSample(sample, referenceTelemetry);
+
+  if (!sample) {
+    return (
+      <div className="panel selected-anomaly-panel">
+        <div className="panel-kicker">Selected anomaly</div>
+        <div className="empty-panel-copy">
+          Select a sample on the circuit or telemetry to inspect it.
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="panel selected-anomaly-panel">
+      <div className="panel-kicker">Selected anomaly</div>
+      {referenceMetadata && (
+        <div style={{ fontSize: '11px', color: 'var(--text-dim)', marginBottom: '8px' }}>
+          Reference: {referenceMetadata.Driver} · {referenceMetadata.GP} · Lap {referenceMetadata.LapNumber}
+        </div>
+      )}
+
+      <div className="selected-anomaly-panel__summary">
+        <div>
+          <span className="metric-label">Distance</span>
+          <strong className="font-mono">{formatNumber(sample.Distance, 1)}m</strong>
+        </div>
+        <div>
+          <span className="metric-label">Sample</span>
+          <strong className="font-mono">{sample.SampleInLap}</strong>
+        </div>
+        <div className="selected-anomaly-panel__badge">
+          <span className="metric-label">Severity</span>
+          <SeverityBadge severity={sample.severity} />
+        </div>
+      </div>
+
+      <div
+        className="prediction-error-card"
+        style={{ borderColor: severityColor(sample.severity) }}
+      >
+        <span className="metric-label">Prediction error</span>
+        <strong style={{ color: severityColor(sample.severity) }}>
+          {formatNumber(sample.prediction_error, 3)}
+        </strong>
+        <div className="prediction-error-card__rows">
+          <span>Real y</span>
+          <b className="font-mono">{formatNumber(sample.y_true, 3)}</b>
+          <span>Predicted y</span>
+          <b className="font-mono">{formatNumber(sample.y_hat, 3)}</b>
+          <span>Anomaly score</span>
+          <b className="font-mono">{formatNumber(sample.anomaly_score, 3)}</b>
+        </div>
+      </div>
+
+      <div className="selected-anomaly-panel__telemetry">
+        {SIGNALS.map(signal => {
+          const currentValue = sample[signal.key] as number | null | undefined;
+          const referenceValue = referenceSample?.[signal.key] as number | null | undefined;
+          const delta =
+            currentValue !== null &&
+            currentValue !== undefined &&
+            referenceValue !== null &&
+            referenceValue !== undefined
+              ? currentValue - referenceValue
+              : null;
+
+          return (
+            <div key={String(signal.key)} className="signal-metric">
+              <span className="metric-label">{signal.label}</span>
+              <strong className="font-mono">
+                {formatNumber(currentValue, signal.key === 'RPM' ? 0 : 1)}
+                {signal.unit ? ` ${signal.unit}` : ''}
+              </strong>
+              {delta !== null && (
+                <small className="font-mono">
+                  {delta >= 0 ? '+' : ''}
+                  {formatNumber(delta, signal.key === 'RPM' ? 0 : 1)} vs ref
+                </small>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

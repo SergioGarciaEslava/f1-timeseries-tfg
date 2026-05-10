@@ -1,0 +1,73 @@
+:root {
+  /* Base F1 technical light */
+  --bg: #FFFFFF;
+  --surface: #F8FAFC;
+  --surface-2: #EEF2F6;
+  --surface-3: #E2E8F0;
+  --border: #CBD5E1;
+  --border-strong: #94A3B8;
+
+  --text: #0F172A;
+  --text-muted: #475569;
+  --text-dim: #64748B;
+
+  /* Track / base */
+  --track-shadow: #CBD5E1;
+  --track-base: #D1D5DB;
+  --track-outer: #E5E7EB;
+  --track-asphalt: #1F2937;
+  --track-edge: rgba(15, 23, 42, 0.34);
+  --track-line: #1F2937;
+
+  /* Score scale */
+  --score-low: #FACC15;
+  --score-medium: #EA580C;
+  --score-high: #C40000;
+  --focus-soft: rgba(225, 6, 0, 0.16);
+
+  /* Severity */
+  --severity-normal: #087F5B;
+  --severity-warning: #EA580C;
+  --severity-high: #C40000;
+  --severity-warning-strong: rgba(234, 88, 12, 0.72);
+  --severity-high-strong: rgba(196, 0, 0, 0.78);
+
+  --severity-normal-soft: rgba(8, 127, 91, 0.12);
+  --severity-warning-soft: rgba(234, 88, 12, 0.14);
+  --severity-high-soft: rgba(196, 0, 0, 0.13);
+
+  --severity-normal-border: rgba(8, 127, 91, 0.42);
+  --severity-warning-border: rgba(234, 88, 12, 0.46);
+  --severity-high-border: rgba(196, 0, 0, 0.48);
+
+  /* Telemetry semantic - high contrast on light charts */
+  --series-actual: #B3261E;
+  --series-reference: #2563EB;
+  --series-predicted: #7C3AED;
+  --anomaly-overlay-warning: rgba(234, 88, 12, 0.12);
+  --anomaly-overlay-high: rgba(196, 0, 0, 0.15);
+
+  /* Optional accents */
+  --accent-soft: #E10600;
+  --info-soft: #0F766E;
+
+  /* Legacy aliases (keep prior usages working) */
+  --danger: var(--severity-high);
+  --danger-soft: var(--severity-high-soft);
+  --warning: var(--severity-warning);
+  --warning-soft: var(--severity-warning-soft);
+  --normal: var(--track-base);
+  --ok: var(--severity-normal);
+  --explain: var(--series-predicted);
+  --cyan-muted: var(--info-soft);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --spacing-xl: 32px;
+}

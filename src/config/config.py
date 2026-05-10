@@ -26,6 +26,7 @@ class PathConfig:
         self.evaluation_dir = self.artifacts_dir / "evaluation"
         self.anomaly_dir = self.artifacts_dir / "anomaly"
         self.explainability_dir = self.artifacts_dir / "explainability"
+        self.react_data_dir = self.project_root / "frontend/public/data"
 
 
 @dataclass
@@ -33,12 +34,15 @@ class PipelineConfig:
     flow_version: str = "1.0.0"
     run_extract_phase: bool = False
     run_build_base_phase: bool = False
-    run_tsfel_selection_phase: bool = True
-    run_build_final_phase: bool = True
-    run_train_phase: bool = True
-    run_evaluation_phase: bool = True
-    run_inspect_anomaly_phase: bool = False
+    run_tsfel_selection_phase: bool = False
+    run_build_final_phase: bool = False
+    run_train_phase: bool = False
+    run_evaluation_phase: bool = False
+    run_anomaly_detection_phase: bool = True
+    run_inspect_anomaly_phase: bool = True
     run_explainability: bool = True
+    run_react_export: bool = True
+    parallel_workers: int = 4
 
 
 FULL_GPS_BY_YEAR = {
@@ -340,9 +344,9 @@ class TsfelConfig:
     )
     selection_max_laps: int = 500
     max_nan_ratio: float = 0.20
-    correlation_threshold: float = 0.90
+    correlation_threshold: float = 0.80
     max_features: int = 30
-    min_mutual_info: float = 0.0005
+    min_mutual_info: float = 0.005
 
 
 @dataclass
@@ -350,12 +354,12 @@ class TrainConfig:
     target_column: str = "y_delta_d_1s"
     test_lap_ratio: float = 0.20
     random_state: int = 42
-    train_max_rows: Optional[int] = 1_000_000
-    test_max_rows: Optional[int] = 250_000
-    cv_max_rows: Optional[int] = 250_000
+    train_max_rows: Optional[int] = 500_000
+    test_max_rows: Optional[int] = 125_000
+    cv_max_rows: Optional[int] = 100_000
     cv_n_splits: int = 5
-    random_forest_n_estimators: int = 500
-    random_forest_max_depth: int = 18
+    random_forest_n_estimators: int = 150
+    random_forest_max_depth: int = 14
     random_forest_max_samples: Optional[int] = None
     random_forest_n_jobs: int = 4
     decision_tree_max_depth: int = 12
@@ -376,9 +380,9 @@ class OptunaConfig:
             "LightGBM",
         ]
     )
-    n_trials: int = 30
+    n_trials: int = 8
     # timeout_per_model evita que un modelo lento bloquee el resto del estudio.
-    timeout_per_model: int = 600
+    timeout_per_model: int = 300
 
 
 @dataclass
@@ -394,6 +398,8 @@ class AnomalyConfig:
     score_write_rows: int = 100_000
     top_n: int = 100
     plots_top_laps: int = 10
+    # Evita que el ranking visual quede dominado por borde temporal al inicio de vuelta.
+    report_min_sample_in_lap: int = 10
     time_sort_columns: list = field(
         default_factory=lambda: ["Year", "GP", "Driver", "LapUID", "SampleInLap"]
     )
@@ -404,7 +410,7 @@ class ExplainabilityConfig:
     top_samples: int = 30
     max_features_per_sample: int = 8
     background_samples: int = 200
-    global_sample_size: int = 500
+    global_sample_size: int = 5000
     random_state: int = 42
 
 

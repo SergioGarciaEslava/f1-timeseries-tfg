@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
 import pyarrow.parquet as pq
 
 from src.config import config
@@ -33,6 +32,34 @@ ANOMALY_SCORE_WRITE_ROWS = config.anomaly.score_write_rows
 SCORED_SPLIT_NAME = "scored"
 SEVERITY_RANK = {"normal": 0, "warning": 1, "high": 2}
 RANK_SEVERITY = {rank: severity for severity, rank in SEVERITY_RANK.items()}
+PUNTUACION_METADATA_COLUMNS = [
+    "Year",
+    "GP",
+    "Driver",
+    "LapUID",
+    "LapNumber",
+    "SampleInLap",
+]
+ANOMALY_RESULT_DTYPES = {
+    "Year": "Int16",
+    "GP": "string",
+    "Driver": "string",
+    "LapUID": "string",
+    "LapNumber": "Int16",
+    "SampleInLap": "Int16",
+    "RowIndex": "Int64",
+    "split": "string",
+    "y_true": "float32",
+    "y_hat": "float64",
+    "prediction_error": "float64",
+    "absolute_error": "float64",
+    "residual": "float64",
+    "anomaly_score": "float64",
+    "threshold": "float64",
+    "visual_warning_threshold": "float64",
+    "is_anomaly": "boolean",
+    "severity": "string",
+}
 
 
 def _a_valor_json(value: Any) -> Any:
@@ -107,20 +134,32 @@ def agregar_resumenes_desde_parquet(
     total_samples = int(len(scores))
     total_anomalies = int(scores["is_anomaly"].sum())
     scored_years = sorted(int(year) for year in scores["Year"].dropna().unique())
+    report_scores = filtrar_muestras_reportables(scores)
 
-    top = scores.sort_values("anomaly_score", ascending=False).head(top_n)
+    top = report_scores.sort_values("anomaly_score", ascending=False).head(top_n)
     top.to_parquet(top_file, index=False)
 
-    lap_summary = _agregar_por_vuelta(scores)
+    lap_summary = _agregar_por_vuelta(report_scores)
     lap_summary.to_parquet(lap_file, index=False)
 
-    driver_summary = _agregar_simple(scores, ["Driver", "Year"], "mean_anomaly_score")
+    driver_summary = _agregar_simple(
+        report_scores, ["Driver", "Year"], "mean_anomaly_score"
+    )
     driver_summary.to_parquet(driver_file, index=False)
 
-    gp_summary = _agregar_simple(scores, ["Year", "GP"], "mean_anomaly_score")
+    gp_summary = _agregar_simple(report_scores, ["Year", "GP"], "mean_anomaly_score")
     gp_summary.to_parquet(gp_file, index=False)
 
     return total_samples, total_anomalies, scored_years
+
+
+def filtrar_muestras_reportables(scores: pd.DataFrame) -> pd.DataFrame:
+    """Excluye borde inicial de vuelta solo para rankings e inspeccion visual."""
+    min_sample = int(config.anomaly.report_min_sample_in_lap)
+    if min_sample <= 0 or "SampleInLap" not in scores.columns:
+        return scores
+
+    return scores.loc[scores["SampleInLap"].astype("Int64") >= min_sample].copy()
 
 
 def _agregar_por_vuelta(scores: pd.DataFrame) -> pd.DataFrame:
@@ -192,12 +231,19 @@ def iterar_tablas_puntuacion_completa(
             yield data
 
 
+def construir_columnas_puntuacion_con_contrato(contrato: dict) -> list[str]:
+    """Columnas necesarias para reconstruir features y calcular residuales."""
+    columns = list(contrato["training_columns"])
+    columns.append(contrato["target_column"])
+    columns.extend(PUNTUACION_METADATA_COLUMNS)
+    return list(dict.fromkeys(columns))
+
+
 def construir_info_puntuacion(data: pd.DataFrame) -> pd.DataFrame:
     """Construye la tabla de metadatos para resultados de puntuacion."""
-    metadata_cols = ["Year", "GP", "Driver", "LapUID", "LapNumber", "SampleInLap"]
     info = pd.DataFrame(index=data.index)
 
-    for col in metadata_cols:
+    for col in PUNTUACION_METADATA_COLUMNS:
         if col in data.columns:
             info[col] = data[col]
         else:
@@ -222,6 +268,15 @@ def construir_entradas_puntuacion_con_contrato(
     score_features = reconstruir_matriz_features(score_data, contrato)
     score_info = construir_info_puntuacion(score_data)
     return score_features, y_score, score_info
+
+
+def normalizar_schema_resultados_puntuacion(results: pd.DataFrame) -> pd.DataFrame:
+    """Fija dtypes de salida para que todos los lotes Parquet compartan schema."""
+    normalized = results.copy()
+    for column, dtype in ANOMALY_RESULT_DTYPES.items():
+        if column in normalized.columns:
+            normalized[column] = normalized[column].astype(dtype)
+    return normalized
 
 
 def construir_resultados_puntuacion(
@@ -254,7 +309,7 @@ def construir_resultados_puntuacion(
         visual_warning_threshold=float(visual_warning_threshold),
         threshold=float(threshold),
     )
-    return ordenar_temporalmente(results)
+    return normalizar_schema_resultados_puntuacion(ordenar_temporalmente(results))
 
 
 def clasificar_severidad(
@@ -334,10 +389,10 @@ def puntuar_dataset_completo(
         ANOMALY_SCORES_FILE, target_rows=ANOMALY_SCORE_WRITE_ROWS
     )
     summary = _ResumenPuntuacionAnomalias()
-    training_columns = contrato["training_columns"]
+    scoring_columns = construir_columnas_puntuacion_con_contrato(contrato)
 
     try:
-        for score_data in iterar_tablas_puntuacion_completa(training_columns):
+        for score_data in iterar_tablas_puntuacion_completa(scoring_columns):
             x_score, y_score, score_info = construir_entradas_puntuacion_con_contrato(
                 score_data, contrato
             )

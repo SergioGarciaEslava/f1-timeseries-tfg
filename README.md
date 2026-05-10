@@ -20,7 +20,7 @@ Construir un pipeline reproducible que:
 6. optimice hiperparámetros con Optuna dentro del entrenamiento,
 7. detecte anomalías por residual sobre las predicciones del modelo,
 8. genere explicabilidad SHAP offline para el modelo activo,
-9. visualice anomalías, telemetría, métricas y SHAP en un dashboard Streamlit.
+9. visualice anomalías, telemetría, métricas y SHAP en un dashboard exportado a React.
 
 ## Decisiones metodológicas fijas
 
@@ -46,16 +46,25 @@ Construir un pipeline reproducible que:
 ```text
 f1-timeseries-tfg/
 ├── main.py
-├── app.py
-├── pyproject.toml
+├── frontend/
+│   ├── public/
+│   │   └── data/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── data/
+│   │   ├── styles/
+│   │   ├── utils/
+│   │   ├── App.tsx
+│   │   └── main.tsx
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── index.html
 ├── src/
 │   ├── utils.py
-│   ├── dashboard/
+│   ├── export/
 │   │   ├── data.py
-│   │   ├── selectors.py
-│   │   ├── charts.py
-│   │   ├── components.py
-│   │   └── styles.py
+│   │   ├── export_react.py
+│   │   └── __init__.py
 │   ├── data/
 │   │   ├── extraction.py
 │   │   ├── build_base.py
@@ -100,15 +109,15 @@ flowchart TD
     E --> E1[GroupKFold CV]
     E1 --> E2[Optuna]
     E2 --> E3[Train + test]
-    E3 --> E4[Anomaly scoring]
+    E3 --> E4[Phase 6B: anomaly scoring]
     E4 --> G[Phase 7: src/train/explain_model.py]
     E3 --> F[Phase 6: src/train/evaluate_models.py]
     E4 --> H[Phase 8: src/train/inspect_anomalies.py]
-    E4 --> I[Dashboard: app.py]
+    E4 --> I[Phase 8: src/export/export_react.py]
     G --> I
 ```
 
-`train_baseline.py` es el orquestador de entrenamiento. Dentro de esa fase se ejecutan CV, Optuna, entrenamiento final, evaluación en test y detección de anomalías si sus flags están activos. La lógica auxiliar vive en módulos específicos de `src/train/` para mantener separadas carga de datos, preprocesado, modelos, CV y búsqueda de hiperparámetros.
+`train_baseline.py` es el orquestador de entrenamiento. Dentro de esa fase se ejecutan CV, Optuna, entrenamiento final y evaluación en test. La detección de anomalías puede ejecutarse como fase independiente reutilizando el modelo, el contrato de features y el split ya persistidos. La lógica auxiliar vive en módulos específicos de `src/train/` para mantener separadas carga de datos, preprocesado, modelos, CV, búsqueda de hiperparámetros y scoring.
 
 ## Módulos principales
 
@@ -153,9 +162,9 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
   - Ejecuta Optuna con GroupKFold y guarda mejores parámetros y trials.
 
 - `src/train/train_baseline.py`
-  - Orquesta split, CV, Optuna, entrenamiento final, evaluación en test y anomalías.
+  - Orquesta split, CV, Optuna, entrenamiento final y evaluación en test.
   - Entrena modelos finales y guarda métricas, predicciones y modelos.
-  - Llama a `detect_anomalies.py` para puntuar anomalías.
+  - Expone una fase independiente para regenerar anomalías desde artefactos guardados.
 
 - `src/train/detect_anomalies.py`
   - Contiene helpers de scoring por lotes.
@@ -179,9 +188,9 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
   - Carga del parquet final solo las `LapUID` necesarias para dibujar.
   - Guarda plots y CSV de inspección.
 
-- `src/dashboard/`
-  - Lee artefactos ya generados y monta el dashboard Streamlit.
-  - Carga telemetría por `LapUID` desde `final_dataset.parquet` con filtro pyarrow y columnas mínimas.
+- `src/export/`
+  - Exporta artefactos en JSON para consumirlos de forma estática desde el frontend React.
+  - Genera un archivo de estado global, un índice de vueltas y un JSON por cada vuelta anómala que consolida telemetría, predicciones y SHAP.
   - No entrena modelos, no recalcula anomalías y no calcula SHAP en runtime.
 
 - `main.py`
@@ -217,10 +226,15 @@ pipeline.run_tsfel_selection_phase
 pipeline.run_build_final_phase
 pipeline.run_train_phase
 pipeline.run_evaluation_phase
+pipeline.run_anomaly_detection_phase
 pipeline.run_inspect_anomaly_phase
+pipeline.run_explainability
+pipeline.parallel_workers
 ```
 
-Ya no existe una fase global separada para Optuna ni para detección de anomalías. Ambas son subfases de entrenamiento.
+Optuna sigue siendo una subfase de entrenamiento. La detección de anomalías puede ejecutarse como fase global independiente con `pipeline.run_anomaly_detection_phase=True`, sin repetir CV, Optuna ni entrenamiento.
+
+`pipeline.parallel_workers = 0` deja la fase final en modo secuencial, que es el valor seguro por defecto. Valores mayores que 1 activan el modo paralelo de la fase 4 usando procesos con `spawn`. En modo paralelo, la fase 4 lee `data/interim/base_dataset.parquet` por chunks acotados de vueltas completas para no cargar el dataset base entero en memoria.
 
 ### Extracción y señales
 
@@ -269,6 +283,16 @@ train.run_anomaly_detection
 
 `train_max_rows`, `test_max_rows` y `cv_max_rows` limitan filas mediante selección de vueltas completas. El split sigue siendo por `LapUID`.
 
+Valores actuales para iteración rápida reproducible:
+
+```python
+train.train_max_rows = 500_000
+train.test_max_rows = 125_000
+train.cv_max_rows = 100_000
+train.random_forest_n_estimators = 150
+train.random_forest_max_depth = 14
+```
+
 ### Optuna
 
 `OptunaConfig` controla los estudios:
@@ -284,6 +308,13 @@ optuna.timeout_per_model
 - `data/artifacts/optuna_best_params.json`
 - `data/artifacts/optuna_trials.csv`
 
+Valores actuales para iteración rápida reproducible:
+
+```python
+optuna.n_trials = 8
+optuna.timeout_per_model = 300
+```
+
 ### Anomalías
 
 `AnomalyConfig` controla scoring de anomalias:
@@ -298,6 +329,7 @@ anomaly.score_batch_rows
 anomaly.score_write_rows
 anomaly.top_n
 anomaly.plots_top_laps
+anomaly.report_min_sample_in_lap
 anomaly.time_sort_columns
 ```
 
@@ -332,7 +364,7 @@ El umbral se calcula sobre residuos de train. Esa decisión evita usar informaci
   - `data/artifacts/models/feature_columns.json`
   - `data/artifacts/models/model_metadata.json`
 
-- Anomalías, ejecutadas dentro de Phase 5 si `train.run_anomaly_detection=True`:
+- Anomalías, ejecutadas como Phase 6B con `pipeline.run_anomaly_detection_phase=True` o dentro de Phase 5 si se conserva `train.run_anomaly_detection=True`:
   - `data/artifacts/anomaly/anomaly_scores.parquet`
   - `data/artifacts/anomaly/thresholds.json`
   - `data/artifacts/anomaly/top_anomalous_samples.parquet`
@@ -364,6 +396,11 @@ El umbral se calcula sobre residuos de train. Esa decisión evita usar informaci
   - `data/artifacts/anomaly/plots/*_track.png`
   - `data/artifacts/anomaly/inspected_anomalies_summary.csv`
 
+- Phase 9, exportación React:
+  - `frontend/public/data/global_state.json`
+  - `frontend/public/data/laps_index.json`
+  - `frontend/public/data/laps/*.json`
+
 ## Ejecución
 
 Instala o sincroniza dependencias:
@@ -384,13 +421,15 @@ Ejecuta tests:
 uv run python -m unittest
 ```
 
-Lanza el dashboard:
+El dashboard ahora está construido en React y Vite y consume JSONs pregenerados por la fase de exportación (`export_react_phase`). Para levantarlo:
 
 ```bash
-uv run streamlit run app.py
+cd frontend
+npm install
+npm run dev
 ```
 
-El dashboard consume los artefactos persistidos en `data/artifacts/` y `data/processed/final_dataset.parquet`. Si falta SHAP o los artefactos todavía no están enriquecidos, muestra estados vacíos o degradados; no fabrica datos.
+El dashboard consume los artefactos exportados a `frontend/public/data/`. Si falta SHAP o los artefactos todavía no están generados, muestra estados vacíos o degradados; no fabrica datos.
 
 Formatea Python tocado:
 
@@ -411,7 +450,9 @@ pipeline.run_tsfel_selection_phase = False
 pipeline.run_build_final_phase = False
 pipeline.run_train_phase = True
 pipeline.run_evaluation_phase = False
+pipeline.run_anomaly_detection_phase = False
 pipeline.run_inspect_anomaly_phase = False
+pipeline.run_explainability = False
 ```
 
 Si quieres saltar subfases costosas dentro del entrenamiento:
@@ -446,7 +487,16 @@ Este modo afecta a extracción y construcción de datasets. No reconstruye artef
 9. entrena todos los modelos configurados en código;
 10. evalúa en test y guarda métricas/predicciones/modelos;
 11. selecciona el mejor modelo por RMSE medio de GroupKFold (o RMSE de test como fallback si `run_cv=False`);
-12. ejecuta scoring de anomalías si `train.run_anomaly_detection=True`.
+12. opcionalmente ejecuta scoring de anomalías si `train.run_anomaly_detection=True`.
+
+Para regenerar anomalías sin reentrenar, activar:
+
+```python
+pipeline.run_train_phase = False
+pipeline.run_anomaly_detection_phase = True
+pipeline.run_explainability = True
+pipeline.run_inspect_anomaly_phase = True
+```
 
 El entrenamiento usa siempre vueltas completas. Si el proceso limita filas, selecciona vueltas hasta aproximarse al objetivo, sin cortar una vuelta por la mitad.
 
@@ -500,6 +550,14 @@ anomaly.warning_quantile = 0.95
 
 Con `0.99`, el sistema marca como anomalías las muestras cuyo residual supera el percentil 99 de train. `warning_quantile=0.95` crea un aviso visual previo para el dashboard. Al aplicar ese corte sobre todo el dataset histórico, la tasa final no tiene por qué ser exactamente 1%.
 
+El scoring bruto se calcula para todas las muestras, incluyendo `SampleInLap=0`. Para ranking, SHAP local, frontend e inspección visual se excluye el borde inicial de vuelta con:
+
+```python
+anomaly.report_min_sample_in_lap = 10
+```
+
+Esto evita que la selección visual quede dominada por el primer instante de cada vuelta, que es una zona de borde temporal menos estable para un target a 1 Hz.
+
 ## Inspección visual de anomalías
 
 `inspect_anomalies.py` carga primero las tablas ligeras de anomalías. Después decide qué vueltas necesita y solo entonces lee telemetría desde `final_dataset.parquet`.
@@ -518,24 +576,19 @@ La salida ayuda a explicar dónde aparece el residual alto:
 - mapa del trazado si existen `X` e `Y`;
 - CSV con la referencia usada y el motivo del matching.
 
-## Dashboard Streamlit
+## Dashboard React
 
-El dashboard se lanza fuera del pipeline:
-
-```bash
-uv run streamlit run app.py
-```
+El dashboard original de Streamlit ha sido migrado a un frontend SPA (Single Page Application) moderno con React y Vite (`frontend/`).
 
 Pantallas y paneles principales:
-
-- filtros por año, GP, piloto, vuelta y muestra anómala;
-- mapa del circuito con coordenadas reales `X`/`Y` y anomalías superpuestas;
+- filtros por año, GP, piloto, vuelta y muestra anómala (índice en sidebar);
+- mapa del circuito con coordenadas reales `X`/`Y` y anomalías superpuestas en SVG;
 - panel de anomalía seleccionada con `y_true`, `y_hat`, error firmado, score y umbrales;
-- métricas del modelo activo y tabla de modelos;
-- SHAP local si existen artefactos de explicabilidad;
-- telemetría sincronizada (`Speed`, `Throttle`, `Brake`, `RPM`, `prediction_error`).
+- métricas del modelo activo y KPIs globales;
+- paneles SHAP local y global si existen artefactos de explicabilidad;
+- gráfica sincronizada de telemetría usando Recharts (`Speed`, `Throttle`, `Brake`, `RPM`, `prediction_error`, `Distance`).
 
-La app lee `final_dataset.parquet` filtrando por `LapUID` y proyectando solo columnas necesarias. Si falta `data/artifacts/explainability/`, el panel SHAP muestra un estado vacío.
+La app consume los artefactos de datos exportados durante el pipeline. No tiene lógica de backend, con lo que es completamente estática y ultrarrápida.
 
 ## Problemas de memoria resueltos
 
