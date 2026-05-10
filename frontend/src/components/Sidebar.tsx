@@ -50,7 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ lapsIndex, activeLapUid, onSel
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: 'var(--spacing-xs)' }}>
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
           {filteredLaps.map(lap => {
             const isActive = lap.LapUID === activeLapUid;
             const sev = lap.max_severity?.toLowerCase();
@@ -61,53 +61,56 @@ export const Sidebar: React.FC<SidebarProps> = ({ lapsIndex, activeLapUid, onSel
                 ? 'var(--severity-warning)'
                 : 'var(--severity-normal)';
             return (
-              <button
-                key={lap.LapUID}
-                onClick={() => onSelectLap(lap.LapUID)}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '14px 16px 14px 19px',
-                  backgroundColor: isActive ? 'var(--surface-3)' : 'transparent',
-                  border: '1px solid transparent',
-                  borderRadius: '0',
-                  textAlign: 'left',
-                  transition: 'background-color 0.15s ease',
-                  position: 'relative',
-                }}
-              >
-                <span
-                  aria-hidden
+              <li key={lap.LapUID}>
+                <button
+                  onClick={() => onSelectLap(lap.LapUID)}
                   style={{
-                    position: 'absolute',
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: '3px',
-                    backgroundColor: sevColor,
-                    opacity: isActive ? 1 : 0.35,
+                    width: '100%',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '14px 16px 14px 19px',
+                    backgroundColor: isActive ? 'var(--surface-3)' : 'transparent',
+                    border: '1px solid transparent',
+                    borderRadius: '0',
+                    textAlign: 'left',
+                    transition: 'background-color 0.15s ease',
+                    position: 'relative',
+                    cursor: 'pointer',
                   }}
-                />
+                >
+                  <span
+                    aria-hidden
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: '3px',
+                      backgroundColor: sevColor,
+                      opacity: isActive ? 1 : 0.35,
+                    }}
+                  />
 
-                <div>
-                  <div style={{ fontWeight: isActive ? 600 : 500, color: isActive ? 'var(--text)' : 'var(--text-muted)', fontSize: '15px' }}>
-                    {lap.Year} {lap.GP}
+                  <div>
+                    <div style={{ fontWeight: isActive ? 600 : 500, color: isActive ? 'var(--text)' : 'var(--text-muted)', fontSize: '15px' }}>
+                      {lap.Year} {lap.GP}
+                    </div>
+                    <div style={{ fontSize: '13px', color: 'var(--text-dim)', marginTop: '4px' }}>
+                      {lap.Driver} • Lap {lap.LapNumber}
+                    </div>
                   </div>
-                  <div style={{ fontSize: '13px', color: 'var(--text-dim)', marginTop: '4px' }}>
-                    {lap.Driver} • Lap {lap.LapNumber}
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                    <SeverityBadge severity={lap.max_severity} />
+                    <span style={{ fontSize: '13px', fontFamily: 'monospace', color: isActive ? 'var(--text-muted)' : 'var(--text-dim)' }}>
+                      {formatNumber(lap.max_anomaly_score, 2)}
+                    </span>
                   </div>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
-                  <SeverityBadge severity={lap.max_severity} />
-                  <span style={{ fontSize: '13px', fontFamily: 'monospace', color: isActive ? 'var(--text-muted)' : 'var(--text-dim)' }}>
-                    {formatNumber(lap.max_anomaly_score, 2)}
-                  </span>
-                </div>
-              </button>
+                </button>
+              </li>
             );
           })}
-        </div>
+        </ul>
       </div>
     </aside>
   );

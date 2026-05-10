@@ -19,6 +19,26 @@ export interface Thresholds {
   test_samples?: number;
 }
 
+export interface ShapGlobalRow {
+  feature: string;
+  mean_abs_shap: number;
+  mean_shap: number;
+  model: string;
+  sample_size: number;
+  rank: number;
+}
+
+export interface ModelSelectionRow {
+  model: string;
+  RMSE_test: number;
+  selection_rmse_cv?: number;
+  selection_source?: string;
+}
+
+export interface OptunaBestParams {
+  [model: string]: Record<string, number | string | boolean>;
+}
+
 export interface GlobalState {
   export_date: string;
   active_model: string;
@@ -27,6 +47,10 @@ export interface GlobalState {
   total_samples: number;
   thresholds: Thresholds;
   model_metrics: ModelMetrics[];
+  model_selection?: ModelSelectionRow[];
+  optuna_best_params?: OptunaBestParams;
+  shap_global?: ShapGlobalRow[];
+  selection_policy?: string | null;
   severities_available: string[];
   manifest: {
     laps_index: string;
@@ -86,6 +110,14 @@ export interface SelectedAnomaly {
   shap_local: ShapLocal[];
 }
 
+export interface ReferenceMetadata {
+  LapUID: string;
+  Year: number | null;
+  GP: string | null;
+  Driver: string | null;
+  LapNumber: number | null;
+}
+
 export interface LapDetail {
   metadata: {
     LapUID: string;
@@ -99,5 +131,6 @@ export interface LapDetail {
   };
   telemetry: TelemetrySample[];
   reference_telemetry: TelemetrySample[];
+  reference_metadata: ReferenceMetadata | null;
   selected_anomaly: SelectedAnomaly;
 }

@@ -178,6 +178,7 @@ def construir_tabla_metadata_vueltas(
         "LapNumber",
         "mean_anomaly_score",
         "max_anomaly_score",
+        "max_severity",
         "Stint",
         "Compound",
         "TyreLife",
@@ -230,11 +231,20 @@ def seleccionar_vueltas_anomalas_principales(
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    ranking = anomaly_by_lap.sort_values(
-        ["mean_anomaly_score", "max_anomaly_score"],
-        ascending=[False, False],
-        kind="mergesort",
-    ).reset_index(drop=True)
+    if "max_severity" in anomaly_by_lap.columns:
+        ranking = anomaly_by_lap.assign(
+            _severity_rank=anomaly_by_lap["max_severity"].map({"normal": 0, "warning": 1, "high": 2}).fillna(0)
+        ).sort_values(
+            ["_severity_rank", "max_anomaly_score"],
+            ascending=[False, False],
+            kind="mergesort",
+        ).reset_index(drop=True)
+    else:
+        ranking = anomaly_by_lap.sort_values(
+            "max_anomaly_score",
+            ascending=False,
+            kind="mergesort",
+        ).reset_index(drop=True)
     return ranking.head(int(config.anomaly.plots_top_laps)).copy()
 
 
@@ -430,6 +440,13 @@ def enriquecer_candidatos_referencia(
     enriched["has_lap_number_diff"] = (
         enriched["lap_number_diff"].apply(np.isfinite).astype(int)
     )
+    enriched["lap_number_signed_diff"] = enriched["LapNumber"].apply(
+        lambda value: (
+            float(value) - float(target_lap["LapNumber"])
+            if valor_disponible(value) and valor_disponible(target_lap.get("LapNumber"))
+            else 0.0
+        )
+    )
     enriched["mean_anomaly_score_rank"] = pd.to_numeric(
         enriched["mean_anomaly_score"],
         errors="coerce",
@@ -438,20 +455,35 @@ def enriquecer_candidatos_referencia(
     return enriched
 
 
-def ordenar_candidatos_referencia(candidates: pd.DataFrame) -> pd.DataFrame:
+def ordenar_candidatos_referencia(
+    candidates: pd.DataFrame,
+    scope: str = "",
+) -> pd.DataFrame:
     """Ordena candidatos con un ranking explicable y estable."""
-    sort_columns = [
-        "same_compound",
-        "same_fresh_tyre",
-        "same_stint",
-        "has_tyre_life_diff",
-        "tyre_life_diff",
-        "has_lap_number_diff",
-        "lap_number_diff",
-        "mean_anomaly_score_rank",
-        "lap_uid_rank",
-    ]
-    ascending = [False, False, False, False, True, False, True, True, True]
+    if scope == "same_driver_same_stint_adjacent":
+        # Prioridad: vecindad temporal (abs diff, luego N-1 antes que N+1)
+        candidates["_abs_lap_diff"] = candidates["lap_number_signed_diff"].abs()
+        sort_columns = [
+            "_abs_lap_diff",
+            "lap_number_signed_diff",
+            "mean_anomaly_score_rank",
+            "lap_uid_rank",
+        ]
+        ascending = [True, True, True, True]
+    else:
+        sort_columns = [
+            "same_compound",
+            "same_fresh_tyre",
+            "same_stint",
+            "has_tyre_life_diff",
+            "tyre_life_diff",
+            "has_lap_number_diff",
+            "lap_number_diff",
+            "mean_anomaly_score_rank",
+            "lap_uid_rank",
+        ]
+        ascending = [False, False, False, False, True, False, True, True, True]
+
     return candidates.sort_values(
         sort_columns, ascending=ascending, kind="mergesort"
     ).reset_index(drop=True)
@@ -465,6 +497,7 @@ def construir_score_matching(reference_lap: pd.Series) -> str:
         f"stint={formatear_valor_score(reference_lap.get('same_stint', 0))}",
         f"tyre_life_diff={formatear_valor_score(reference_lap.get('tyre_life_diff', float('inf')))}",
         f"lap_diff={formatear_valor_score(reference_lap.get('lap_number_diff', float('inf')))}",
+        f"lap_signed_diff={formatear_valor_score(reference_lap.get('lap_number_signed_diff', float('inf')))}",
         f"ref_mean={formatear_valor_score(reference_lap.get('mean_anomaly_score_rank', reference_lap.get('mean_anomaly_score', float('inf'))))}",
     ]
     return "|".join(parts)
@@ -482,7 +515,8 @@ def buscar_mejor_candidato_en_ambito(
         return None, {}
 
     ranked_candidates = ordenar_candidatos_referencia(
-        enriquecer_candidatos_referencia(target_lap, candidates)
+        enriquecer_candidatos_referencia(target_lap, candidates),
+        scope=scope_name,
     )
     reference_lap = ranked_candidates.iloc[0].copy()
     return reference_lap, {
@@ -505,6 +539,35 @@ def buscar_vuelta_referencia(
     """
     base_filter = lap_scores["LapUID"] != target_lap["LapUID"]
     same_driver_filter = base_filter & (lap_scores["Driver"] == target_lap["Driver"])
+
+    # Ambito 0: vecindad temporal dentro del mismo stint
+    # Nota: no filtramos PitInTime/PitOutTime porque es_vuelta_limpia ya
+    # descarta esas vueltas en la extraccion. El final_dataset solo tiene
+    # vueltas limpias.
+    same_stint_filter = (
+        same_driver_filter
+        & (lap_scores["Year"] == target_lap["Year"])
+        & (lap_scores["GP"] == target_lap["GP"])
+        & (lap_scores["Stint"] == target_lap.get("Stint"))
+        & (lap_scores["Compound"] == target_lap.get("Compound"))
+        & (lap_scores["max_severity"] == "normal")
+    )
+
+    if target_lap.get("FreshTyre") is not None and pd.notna(
+        target_lap.get("FreshTyre")
+    ):
+        same_stint_filter = same_stint_filter & (
+            lap_scores["FreshTyre"] == target_lap["FreshTyre"]
+        )
+
+    reference_lap, match_details = buscar_mejor_candidato_en_ambito(
+        target_lap=target_lap,
+        lap_scores=lap_scores,
+        scope_name="same_driver_same_stint_adjacent",
+        scope_filter=same_stint_filter,
+    )
+    if reference_lap is not None:
+        return reference_lap, match_details
 
     scope_filters = [
         (
@@ -1212,6 +1275,7 @@ def ejecutar_inspeccion_anomalias() -> None:
                 "Compound",
                 "TyreLife",
                 "FreshTyre",
+                "max_severity",
             ]
         ],
         on="LapUID",

@@ -11,9 +11,10 @@ from src.train import train_baseline
 
 class TrainBaselineTests(unittest.TestCase):
     def test_seleccionar_mejor_modelo_optuna_gana(self):
-        with patch.object(
-            train_baseline.config.train, "run_optuna", True
-        ), patch.object(train_baseline.config.train, "run_cv", True):
+        with (
+            patch.object(train_baseline.config.train, "run_optuna", True),
+            patch.object(train_baseline.config.train, "run_cv", True),
+        ):
             best_params = {
                 "RandomForest": {"best_rmse_cv": 3.5},
                 "LightGBM": {"best_rmse_cv": 2.1},
@@ -32,9 +33,10 @@ class TrainBaselineTests(unittest.TestCase):
             self.assertAlmostEqual(value, 2.1)
 
     def test_seleccionar_mejor_modelo_cv_clasico_gana_cuando_optuna_inactivo(self):
-        with patch.object(
-            train_baseline.config.train, "run_optuna", False
-        ), patch.object(train_baseline.config.train, "run_cv", True):
+        with (
+            patch.object(train_baseline.config.train, "run_optuna", False),
+            patch.object(train_baseline.config.train, "run_cv", True),
+        ):
             best_params = {}
             cv_df = pd.DataFrame(
                 {"model": ["RandomForest", "LightGBM"], "RMSE": [3.0, 2.5]}
@@ -50,9 +52,10 @@ class TrainBaselineTests(unittest.TestCase):
             self.assertAlmostEqual(value, 2.5)
 
     def test_seleccionar_mejor_modelo_test_gana_cuando_todo_inactivo(self):
-        with patch.object(
-            train_baseline.config.train, "run_optuna", False
-        ), patch.object(train_baseline.config.train, "run_cv", False):
+        with (
+            patch.object(train_baseline.config.train, "run_optuna", False),
+            patch.object(train_baseline.config.train, "run_cv", False),
+        ):
             best_params = {}
             cv_df = pd.DataFrame()
             metrics_df = pd.DataFrame(

@@ -50,6 +50,11 @@ def run_pipeline() -> None:
 
         ejecutar_inspeccion_anomalias()
 
+    if config.pipeline.run_react_export:
+        from src.export.export_react import ejecutar_export_react
+
+        ejecutar_export_react()
+
 
 if __name__ == "__main__":
     run_pipeline()

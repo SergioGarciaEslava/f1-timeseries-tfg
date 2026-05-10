@@ -1,4 +1,4 @@
-"""Carga y transformacion de artefactos para el dashboard."""
+"""Carga y transformacion de artefactos para exportacion React."""
 
 from __future__ import annotations
 
@@ -275,59 +275,6 @@ def unir_telemetria_con_scores(
     return telemetria.merge(score_slice, on=["LapUID", "SampleInLap"], how="left")
 
 
-def seleccionar_vuelta_por_defecto(anomaly_by_lap: pd.DataFrame) -> str | None:
-    if anomaly_by_lap.empty:
-        return None
-    ordered = anomaly_by_lap.assign(
-        _severity_rank=anomaly_by_lap["max_severity"].map(SEVERITY_RANK).fillna(0)
-    ).sort_values(["_severity_rank", "max_anomaly_score"], ascending=[False, False])
-    return str(ordered.iloc[0]["LapUID"])
-
-
-def cargar_telemetria_vuelta_referencia(
-    lap_uid: str,
-    anomaly_by_lap: pd.DataFrame,
-) -> pd.DataFrame:
-    """Carga telemetria de una vuelta 'normal' del mismo piloto/GP.
-
-    La vuelta de referencia se define como la vuelta del mismo piloto en el
-    mismo GP con menor mean_anomaly_score y max_severity == 'normal'.
-    Si no existe una vuelta normal, devuelve DataFrame vacio.
-    """
-    if not lap_uid or anomaly_by_lap.empty:
-        return pd.DataFrame(columns=TELEMETRY_COLUMNS)
-
-    lap_info = anomaly_by_lap.loc[anomaly_by_lap["LapUID"].astype(str) == str(lap_uid)]
-    if lap_info.empty:
-        return pd.DataFrame(columns=TELEMETRY_COLUMNS)
-
-    row = lap_info.iloc[0]
-    year = row.get("Year")
-    gp = row.get("GP")
-    driver = row.get("Driver")
-
-    candidates = anomaly_by_lap.loc[
-        (anomaly_by_lap["Year"] == year)
-        & (anomaly_by_lap["GP"] == gp)
-        & (anomaly_by_lap["Driver"] == driver)
-        & (anomaly_by_lap["LapUID"].astype(str) != str(lap_uid))
-    ].copy()
-
-    if candidates.empty:
-        return pd.DataFrame(columns=TELEMETRY_COLUMNS)
-
-    # Preferir vuelta con max_severity == 'normal', luego menor mean_anomaly_score
-    candidates["_severity_rank"] = (
-        candidates["max_severity"].map(SEVERITY_RANK).fillna(2)
-    )
-    candidates = candidates.sort_values(
-        ["_severity_rank", "mean_anomaly_score"], ascending=[True, True]
-    )
-
-    ref_lap_uid = str(candidates.iloc[0]["LapUID"])
-    return cargar_telemetria_vuelta(ref_lap_uid)
-
-
 def calcular_kpis_globales(
     scores: pd.DataFrame,
     thresholds: dict[str, Any],
@@ -356,36 +303,3 @@ def calcular_kpis_globales(
         or thresholds.get("model_name", "unknown"),
         "threshold": thresholds.get("threshold", 0.0),
     }
-
-
-def obtener_top_anomalous_laps(
-    anomaly_by_lap: pd.DataFrame,
-    year: Any | None = None,
-    gp: str | None = None,
-    driver: str | None = None,
-    n: int = 10,
-) -> pd.DataFrame:
-    """Devuelve las N vueltas mas anomalas del filtro actual."""
-    if anomaly_by_lap.empty:
-        return pd.DataFrame(
-            columns=["LapUID", "LapNumber", "max_anomaly_score", "max_severity"]
-        )
-
-    filtered = anomaly_by_lap.copy()
-    if year is not None:
-        filtered = filtered.loc[filtered["Year"] == year]
-    if gp is not None:
-        filtered = filtered.loc[filtered["GP"] == gp]
-    if driver is not None:
-        filtered = filtered.loc[filtered["Driver"] == driver]
-
-    filtered = filtered.assign(
-        _severity_rank=filtered["max_severity"].map(SEVERITY_RANK).fillna(0)
-    ).sort_values(["_severity_rank", "max_anomaly_score"], ascending=[False, False])
-
-    cols = [
-        c
-        for c in ["LapUID", "LapNumber", "max_anomaly_score", "max_severity"]
-        if c in filtered.columns
-    ]
-    return filtered[cols].head(n).reset_index(drop=True)

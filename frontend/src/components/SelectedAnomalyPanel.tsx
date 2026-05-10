@@ -1,11 +1,12 @@
 import React from 'react';
-import { TelemetrySample } from '../data/types';
+import { TelemetrySample, ReferenceMetadata } from '../data/types';
 import { formatNumber } from '../utils/formatters';
 import { SeverityBadge } from './SeverityBadge';
 
 interface SelectedAnomalyPanelProps {
   sample: TelemetrySample | undefined;
   referenceTelemetry: TelemetrySample[];
+  referenceMetadata: ReferenceMetadata | null;
 }
 
 const SIGNALS: Array<{ key: keyof TelemetrySample; label: string; unit: string }> = [
@@ -45,6 +46,7 @@ function severityColor(severity: string | undefined) {
 export const SelectedAnomalyPanel: React.FC<SelectedAnomalyPanelProps> = ({
   sample,
   referenceTelemetry,
+  referenceMetadata,
 }) => {
   const referenceSample = findReferenceSample(sample, referenceTelemetry);
 
@@ -62,6 +64,11 @@ export const SelectedAnomalyPanel: React.FC<SelectedAnomalyPanelProps> = ({
   return (
     <div className="panel selected-anomaly-panel">
       <div className="panel-kicker">Selected anomaly</div>
+      {referenceMetadata && (
+        <div style={{ fontSize: '11px', color: 'var(--text-dim)', marginBottom: '8px' }}>
+          Reference: {referenceMetadata.Driver} · {referenceMetadata.GP} · Lap {referenceMetadata.LapNumber}
+        </div>
+      )}
 
       <div className="selected-anomaly-panel__summary">
         <div>

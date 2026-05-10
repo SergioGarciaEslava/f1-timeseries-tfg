@@ -5,6 +5,7 @@ import { DashboardLayout } from './components/DashboardLayout';
 import { CircuitAnomalyMap } from './components/CircuitAnomalyMap';
 import { TelemetryChart } from './components/TelemetryChart';
 import { ExplainabilityPanel } from './components/ExplainabilityPanel';
+import { GlobalExplainabilityPanel } from './components/GlobalExplainabilityPanel';
 import { ModelMetricsPanel } from './components/ModelMetricsPanel';
 import { DistanceTimelineBar } from './components/DistanceTimelineBar';
 import { SelectedAnomalyPanel } from './components/SelectedAnomalyPanel';
@@ -94,8 +95,10 @@ function App() {
               <SelectedAnomalyPanel
                 sample={selectedTelemetrySample}
                 referenceTelemetry={activeLapDetail.reference_telemetry}
+                referenceMetadata={activeLapDetail.reference_metadata}
               />
               <ModelMetricsPanel globalState={globalState!} />
+              <GlobalExplainabilityPanel shapGlobal={globalState?.shap_global || []} />
               <ExplainabilityPanel shapLocal={activeLapDetail.selected_anomaly?.shap_local || []} />
             </aside>
           </section>

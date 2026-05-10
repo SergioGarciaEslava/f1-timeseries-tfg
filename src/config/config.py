@@ -26,6 +26,7 @@ class PathConfig:
         self.evaluation_dir = self.artifacts_dir / "evaluation"
         self.anomaly_dir = self.artifacts_dir / "anomaly"
         self.explainability_dir = self.artifacts_dir / "explainability"
+        self.react_data_dir = self.project_root / "frontend/public/data"
 
 
 @dataclass
@@ -40,6 +41,7 @@ class PipelineConfig:
     run_anomaly_detection_phase: bool = True
     run_inspect_anomaly_phase: bool = True
     run_explainability: bool = True
+    run_react_export: bool = True
     parallel_workers: int = 4
 
 
@@ -408,7 +410,7 @@ class ExplainabilityConfig:
     top_samples: int = 30
     max_features_per_sample: int = 8
     background_samples: int = 200
-    global_sample_size: int = 500
+    global_sample_size: int = 5000
     random_state: int = 42
 
 
