@@ -92,7 +92,7 @@ function App() {
                 </div>
               </div>
               
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--spacing-md)' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--spacing-md)', flex: 1 }}>
                 <ExplainabilityPanel shapLocal={activeLapDetail.selected_anomaly?.shap_local || []} />
                 <GlobalExplainabilityPanel shapGlobal={globalState?.shap_global || []} />
               </div>

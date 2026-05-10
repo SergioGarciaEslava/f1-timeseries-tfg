@@ -9,7 +9,7 @@ interface ExplainabilityPanelProps {
 export const ExplainabilityPanel: React.FC<ExplainabilityPanelProps> = ({ shapLocal }) => {
   if (!shapLocal || shapLocal.length === 0) {
     return (
-      <div className="panel" style={{ padding: '12px var(--spacing-md)', textAlign: 'center' }}>
+      <div className="panel" style={{ padding: '12px var(--spacing-md)', textAlign: 'center', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
         <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-dim)', marginBottom: '4px' }}>Explainability</div>
         <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
           SHAP values not generated for this model run.
@@ -22,12 +22,12 @@ export const ExplainabilityPanel: React.FC<ExplainabilityPanelProps> = ({ shapLo
   const maxAbsShap = Math.max(...shapLocal.map(s => Math.abs(s.shap_value)));
 
   return (
-    <div className="panel" style={{ padding: 'var(--spacing-md)' }}>
+    <div className="panel" style={{ padding: 'var(--spacing-md)', height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-dim)', marginBottom: '12px' }}>
         Feature Contributions (SHAP)
       </div>
       
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1, justifyContent: 'space-around' }}>
         {shapLocal.map((s, idx) => {
           const isPositive = s.shap_value >= 0;
           const width = maxAbsShap > 0 ? (Math.abs(s.shap_value) / maxAbsShap) * 100 : 0;

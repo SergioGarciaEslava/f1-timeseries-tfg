@@ -21,7 +21,7 @@ export const GlobalExplainabilityPanel: React.FC<GlobalExplainabilityPanelProps>
 
   if (!filtered || filtered.length === 0) {
     return (
-      <div className="panel" style={{ padding: '12px var(--spacing-md)', textAlign: 'center' }}>
+      <div className="panel" style={{ padding: '12px var(--spacing-md)', textAlign: 'center', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
         <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-dim)', marginBottom: '4px' }}>Global Explainability</div>
         <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
           SHAP global values not generated. Run Phase 7 (explainability).
@@ -34,11 +34,11 @@ export const GlobalExplainabilityPanel: React.FC<GlobalExplainabilityPanelProps>
   const maxAbs = Math.max(...top10.map(s => s.mean_abs_shap));
 
   return (
-    <div className="panel" style={{ padding: 'var(--spacing-md)' }}>
+    <div className="panel" style={{ padding: 'var(--spacing-md)', height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-dim)', marginBottom: '12px' }}>
         Global Feature Importance (SHAP)
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, justifyContent: 'space-around' }}>
         {top10.map((s, idx) => {
           const width = maxAbs > 0 ? (s.mean_abs_shap / maxAbs) * 100 : 0;
           return (
