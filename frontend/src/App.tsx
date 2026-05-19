@@ -53,8 +53,8 @@ function App() {
     }
   }, [activeLapUid]);
 
-  if (loading) return <div style={{ padding: '2rem', color: 'var(--text)' }}>Loading dashboard data...</div>;
-  if (error) return <div style={{ padding: '2rem', color: 'var(--danger)' }}>Error: {error}</div>;
+  if (loading) return <div style={{ padding: '2rem', color: 'var(--text)', fontFamily: 'var(--font-body)' }}>Loading dashboard data...</div>;
+  if (error) return <div style={{ padding: '2rem', color: 'var(--severity-high)', fontFamily: 'var(--font-body)' }}>Error: {error}</div>;
 
   const cursorSample = hoverSample !== null ? hoverSample : selectedSample;
   const selectedTelemetrySample = activeLapDetail?.telemetry.find(t => t.SampleInLap === selectedSample);
@@ -72,45 +72,50 @@ function App() {
         </div>
       ) : (
         <div className="dashboard-content">
-          <section className="lap-insight-grid">
-            <div className="flex-col gap-md" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-              <div className="panel panel--flush map-panel" style={{ flex: '0 0 auto' }}>
-                <div className="section-header">
-                  <div className="panel-kicker">Circuit map</div>
-                  <div className="section-header__meta">
-                    {activeLapDetail.metadata.Driver} · Lap {activeLapDetail.metadata.LapNumber}
-                  </div>
-                </div>
-                <div className="map-panel__canvas" style={{ minHeight: '450px' }}>
-                  <CircuitAnomalyMap
-                    telemetry={activeLapDetail.telemetry}
-                    selectedSample={selectedSample}
-                    hoverSample={hoverSample}
-                    onHoverSample={setHoverSample}
-                    onSelectSample={setSelectedSample}
-                  />
-                </div>
-              </div>
-              
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--spacing-md)', flex: 1 }}>
-                <ExplainabilityPanel shapLocal={activeLapDetail.selected_anomaly?.shap_local || []} />
-                <GlobalExplainabilityPanel shapGlobal={globalState?.shap_global || []} />
+          {/* ── Circuit Map ── */}
+          <section className="section" style={{ paddingTop: 0 }}>
+            <div className="section-header">
+              <div className="kicker">Circuit map</div>
+              <div className="section-header__meta">
+                {activeLapDetail.metadata.Driver} · Lap {activeLapDetail.metadata.LapNumber}
               </div>
             </div>
-
-            <aside className="lap-side-panel">
-              <SelectedAnomalyPanel
-                sample={selectedTelemetrySample}
-                referenceTelemetry={activeLapDetail.reference_telemetry}
-                referenceMetadata={activeLapDetail.reference_metadata}
+            <div className="circuit-map" style={{ minHeight: '420px' }}>
+              <CircuitAnomalyMap
+                telemetry={activeLapDetail.telemetry}
+                selectedSample={selectedSample}
+                hoverSample={hoverSample}
+                onHoverSample={setHoverSample}
+                onSelectSample={setSelectedSample}
               />
-              <ModelMetricsPanel globalState={globalState!} />
-            </aside>
+            </div>
           </section>
 
-          <section className="panel panel--flush telemetry-section">
+          {/* ── Insight Grid: SHAP + Side Panel ── */}
+          <section className="section">
+            <div className="lap-insight-grid">
+              <div className="flex-col gap-lg" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 'var(--spacing-lg)' }}>
+                  <ExplainabilityPanel shapLocal={activeLapDetail.selected_anomaly?.shap_local || []} />
+                  <GlobalExplainabilityPanel shapGlobal={globalState?.shap_global || []} />
+                </div>
+              </div>
+
+              <aside className="lap-side-panel">
+                <SelectedAnomalyPanel
+                  sample={selectedTelemetrySample}
+                  referenceTelemetry={activeLapDetail.reference_telemetry}
+                  referenceMetadata={activeLapDetail.reference_metadata}
+                />
+                <ModelMetricsPanel globalState={globalState!} />
+              </aside>
+            </div>
+          </section>
+
+          {/* ── Telemetry ── */}
+          <section className="section">
             <div className="section-header">
-              <div className="panel-kicker">Telemetry, residuals & anomaly score</div>
+              <div className="kicker">Telemetry, residuals &amp; anomaly score</div>
               <div className="chart-legend">
                 <span><i className="legend-line legend-line--actual" />Actual</span>
                 <span><i className="legend-line legend-line--reference" />Reference</span>
@@ -118,21 +123,19 @@ function App() {
                 <span><i className="legend-swatch legend-swatch--high" />Anomaly</span>
               </div>
             </div>
-            <div>
-              <TelemetryChart
-                lapDetail={activeLapDetail}
-                globalState={globalState!}
-                cursorSample={cursorSample}
-                selectedSample={selectedSample}
-                onHoverSample={setHoverSample}
-                onSelectSample={setSelectedSample}
-              />
-              <DistanceTimelineBar
-                telemetry={activeLapDetail.telemetry}
-                selectedSample={selectedSample}
-                onSelectSample={setSelectedSample}
-              />
-            </div>
+            <TelemetryChart
+              lapDetail={activeLapDetail}
+              globalState={globalState!}
+              cursorSample={cursorSample}
+              selectedSample={selectedSample}
+              onHoverSample={setHoverSample}
+              onSelectSample={setSelectedSample}
+            />
+            <DistanceTimelineBar
+              telemetry={activeLapDetail.telemetry}
+              selectedSample={selectedSample}
+              onSelectSample={setSelectedSample}
+            />
           </section>
         </div>
       )}

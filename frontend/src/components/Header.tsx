@@ -1,51 +1,78 @@
 import React from 'react';
 import { GlobalState } from '../data/types';
 import { formatNumber, formatPercent } from '../utils/formatters';
-import { Activity } from 'lucide-react';
 
 interface HeaderProps {
   globalState: GlobalState | null;
 }
 
 export const Header: React.FC<HeaderProps> = ({ globalState }) => {
-  if (!globalState) return <header className="panel" style={{ borderRadius: 0, borderTop: 0, borderLeft: 0, borderRight: 0 }}><div className="text-muted">Loading...</div></header>;
+  if (!globalState) return null;
 
   const anomalyRate = globalState.total_samples > 0
     ? globalState.total_anomalous_samples / globalState.total_samples
     : 0;
 
-  const anomalyRateColor =
-    anomalyRate >= 0.05
-      ? 'var(--severity-high)'
-      : anomalyRate >= 0.02
-      ? 'var(--severity-warning)'
-      : 'var(--text)';
+  const rateColor =
+    anomalyRate >= 0.05 ? 'var(--severity-high)' :
+    anomalyRate >= 0.02 ? 'var(--severity-warning)' :
+    'var(--text-muted)';
 
   return (
-    <header className="flex items-center justify-between" style={{ padding: '20px 0', marginBottom: '16px', borderBottom: '1px solid var(--border)' }}>
-      <div className="flex items-center gap-md">
-        <Activity size={24} color="var(--accent-soft)" />
-        <div>
-          <h1 style={{ fontSize: '18px', fontWeight: 600, letterSpacing: '0.02em', color: 'var(--text)' }}>F1 Anomaly Detection</h1>
-        </div>
+    <header style={{
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: '16px 0',
+      borderBottom: '1px solid var(--border-subtle)',
+      fontFamily: 'var(--font-body)',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px' }}>
+        <h1 style={{
+          fontFamily: 'var(--font-display)',
+          fontSize: '22px',
+          fontWeight: 700,
+          letterSpacing: '0.06em',
+          textTransform: 'uppercase',
+          color: 'var(--text)',
+          lineHeight: 1,
+        }}>
+          F1 Anomaly Detection
+        </h1>
+        <span style={{
+          fontSize: '13px',
+          color: 'var(--text-muted)',
+          letterSpacing: '0.04em',
+          textTransform: 'uppercase',
+        }}>
+          Telemetry Inspector
+        </span>
       </div>
 
-      <div className="flex items-center gap-xl text-md" style={{ fontSize: '15px' }}>
-        <div className="flex flex-col items-start" style={{ paddingLeft: '24px', borderLeft: '1px solid var(--border)' }}>
-          <span className="text-dim text-xs uppercase tracking-wider" style={{ fontSize: '13px', marginBottom: '2px' }}>Active Model</span>
-          <span className="font-medium" style={{ fontSize: '16px', color: 'var(--accent-soft)' }}>{globalState.active_model}</span>
+      <div style={{
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: '24px',
+        fontSize: '12px',
+      }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontFamily: 'var(--font-display)' }}>Model</span>
+          <span style={{ color: 'var(--accent)', fontWeight: 600, fontFamily: 'var(--font-body)' }}>{globalState.active_model}</span>
         </div>
-        <div className="flex flex-col items-start" style={{ paddingLeft: '24px', borderLeft: '1px solid var(--border)' }}>
-          <span className="text-dim text-xs uppercase tracking-wider" style={{ fontSize: '13px', marginBottom: '2px' }}>Threshold</span>
-          <span className="font-medium text-text" style={{ fontSize: '16px' }}>{formatNumber(globalState.thresholds.threshold)}</span>
+        <div style={{ width: '1px', height: '20px', background: 'var(--border-subtle)' }} />
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontFamily: 'var(--font-display)' }}>Threshold</span>
+          <span style={{ color: 'var(--text)', fontFamily: 'var(--font-body)' }}>{formatNumber(globalState.thresholds.threshold)}</span>
         </div>
-        <div className="flex flex-col items-start" style={{ paddingLeft: '24px', borderLeft: '1px solid var(--border)' }}>
-          <span className="text-dim text-xs uppercase tracking-wider" style={{ fontSize: '13px', marginBottom: '2px' }}>Analyzed Laps</span>
-          <span className="font-medium" style={{ fontSize: '16px' }}>{globalState.total_analyzed_laps.toLocaleString()}</span>
+        <div style={{ width: '1px', height: '20px', background: 'var(--border-subtle)' }} />
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontFamily: 'var(--font-display)' }}>Laps</span>
+          <span style={{ color: 'var(--text)', fontFamily: 'var(--font-body)' }}>{globalState.total_analyzed_laps.toLocaleString()}</span>
         </div>
-        <div className="flex flex-col items-start" style={{ paddingLeft: '24px', borderLeft: '1px solid var(--border)' }}>
-          <span className="text-dim text-xs uppercase tracking-wider" style={{ fontSize: '13px', marginBottom: '2px' }}>Anomaly Rate</span>
-          <span className="font-medium" style={{ fontSize: '16px', color: anomalyRateColor }}>{formatPercent(anomalyRate, 2)}</span>
+        <div style={{ width: '1px', height: '20px', background: 'var(--border-subtle)' }} />
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontFamily: 'var(--font-display)' }}>Anomaly Rate</span>
+          <span style={{ color: rateColor, fontFamily: 'var(--font-body)', fontWeight: 600 }}>{formatPercent(anomalyRate, 2)}</span>
         </div>
       </div>
     </header>

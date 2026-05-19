@@ -52,9 +52,9 @@ export const SelectedAnomalyPanel: React.FC<SelectedAnomalyPanelProps> = ({
 
   if (!sample) {
     return (
-      <div className="panel selected-anomaly-panel">
-        <div className="panel-kicker">Selected anomaly</div>
-        <div className="empty-panel-copy">
+      <div>
+        <div className="kicker" style={{ marginBottom: '12px' }}>Selected anomaly</div>
+        <div className="empty-panel-copy" style={{ textAlign: 'left', padding: '12px 0' }}>
           Select a sample on the circuit or telemetry to inspect it.
         </div>
       </div>
@@ -62,38 +62,40 @@ export const SelectedAnomalyPanel: React.FC<SelectedAnomalyPanelProps> = ({
   }
 
   return (
-    <div className="panel selected-anomaly-panel">
-      <div className="panel-kicker">Selected anomaly</div>
+    <div>
+      <div className="kicker" style={{ marginBottom: '12px' }}>Selected anomaly</div>
       {referenceMetadata && (
-        <div style={{ fontSize: '11px', color: 'var(--text-dim)', marginBottom: '8px' }}>
+        <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '12px', fontFamily: 'var(--font-body)' }}>
           Reference: {referenceMetadata.Driver} · {referenceMetadata.GP} · Lap {referenceMetadata.LapNumber}
         </div>
       )}
 
-      <div className="selected-anomaly-panel__summary">
+      <div className="selected-anomaly-panel__summary" style={{ paddingBottom: 'var(--spacing-md)', marginBottom: 'var(--spacing-md)', borderBottom: '1px solid var(--border-subtle)' }}>
         <div>
           <span className="metric-label">Distance</span>
-          <strong className="font-mono">{formatNumber(sample.Distance, 1)}m</strong>
+          <strong className="font-mono" style={{ display: 'block', marginTop: '4px', fontSize: '15px' }}>{formatNumber(sample.Distance, 1)}m</strong>
         </div>
         <div>
           <span className="metric-label">Sample</span>
-          <strong className="font-mono">{sample.SampleInLap}</strong>
+          <strong className="font-mono" style={{ display: 'block', marginTop: '4px', fontSize: '15px' }}>{sample.SampleInLap}</strong>
         </div>
-        <div className="selected-anomaly-panel__badge">
+        <div className="selected-anomaly-panel__badge" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
           <span className="metric-label">Severity</span>
-          <SeverityBadge severity={sample.severity} />
+          <div style={{ marginTop: '4px' }}>
+            <SeverityBadge severity={sample.severity} />
+          </div>
         </div>
       </div>
 
       <div
-        className="prediction-error-card"
-        style={{ borderColor: severityColor(sample.severity) }}
+        className="prediction-error-block"
+        style={{ borderColor: severityColor(sample.severity), marginBottom: 'var(--spacing-md)' }}
       >
         <span className="metric-label">Prediction error</span>
         <strong style={{ color: severityColor(sample.severity) }}>
           {formatNumber(sample.prediction_error, 3)}
         </strong>
-        <div className="prediction-error-card__rows">
+        <div className="prediction-error-block__rows">
           <span>Real y</span>
           <b className="font-mono">{formatNumber(sample.y_true, 3)}</b>
           <span>Predicted y</span>
@@ -108,10 +110,8 @@ export const SelectedAnomalyPanel: React.FC<SelectedAnomalyPanelProps> = ({
           const currentValue = sample[signal.key] as number | null | undefined;
           const referenceValue = referenceSample?.[signal.key] as number | null | undefined;
           const delta =
-            currentValue !== null &&
-            currentValue !== undefined &&
-            referenceValue !== null &&
-            referenceValue !== undefined
+            currentValue !== null && currentValue !== undefined &&
+            referenceValue !== null && referenceValue !== undefined
               ? currentValue - referenceValue
               : null;
 
@@ -123,9 +123,8 @@ export const SelectedAnomalyPanel: React.FC<SelectedAnomalyPanelProps> = ({
                 {signal.unit ? ` ${signal.unit}` : ''}
               </strong>
               {delta !== null && (
-                <small className="font-mono">
-                  {delta >= 0 ? '+' : ''}
-                  {formatNumber(delta, signal.key === 'RPM' ? 0 : 1)} vs ref
+                <small className="font-mono" style={{ color: 'var(--text-muted)' }}>
+                  {delta >= 0 ? '+' : ''}{formatNumber(delta, signal.key === 'RPM' ? 0 : 1)} vs ref
                 </small>
               )}
             </div>

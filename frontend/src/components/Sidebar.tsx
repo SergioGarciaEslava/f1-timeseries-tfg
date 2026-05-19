@@ -13,33 +13,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ lapsIndex, activeLapUid, onSel
   const [filterGP, setFilterGP] = useState<string>('');
 
   const uniqueGPs = Array.from(new Set(lapsIndex.map(l => l.GP))).sort();
-  
   const filteredLaps = lapsIndex.filter(lap => filterGP === '' || lap.GP === filterGP);
 
   return (
-    <aside className="dashboard-sidebar" style={{ 
-      width: '320px', 
-      borderRight: '1px solid var(--border)', 
-      display: 'flex', 
+    <aside className="dashboard-sidebar" style={{
+      display: 'flex',
       flexDirection: 'column',
       height: '100%',
-      backgroundColor: 'var(--surface-2)'
     }}>
-      <div style={{ padding: 'var(--spacing-md)', borderBottom: '1px solid var(--border)' }}>
-        <div style={{ marginBottom: '12px', fontWeight: 500, fontSize: '14px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)' }}>Anomalous Laps</div>
-        <select 
-          value={filterGP} 
+      <div style={{ padding: 'var(--spacing-md) var(--spacing-md) 12px', borderBottom: '1px solid var(--border-subtle)' }}>
+        <div style={{
+          marginBottom: '10px',
+          fontFamily: 'var(--font-display)',
+          fontWeight: 600,
+          fontSize: '13px',
+          textTransform: 'uppercase',
+          letterSpacing: '0.06em',
+          color: 'var(--text-muted)',
+        }}>Anomalous Laps</div>
+        <select
+          value={filterGP}
           onChange={(e) => setFilterGP(e.target.value)}
           style={{
             width: '100%',
-            padding: '10px 12px',
-            backgroundColor: 'var(--surface)',
-            border: '1px solid var(--border)',
+            padding: '8px 10px',
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-subtle)',
             color: 'var(--text)',
             borderRadius: 'var(--radius-sm)',
-            fontSize: '15px',
+            fontSize: '13px',
+            fontFamily: 'var(--font-body)',
             outline: 'none',
-            cursor: 'pointer'
+            cursor: 'pointer',
           }}
         >
           <option value="">All Grands Prix</option>
@@ -49,19 +54,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ lapsIndex, activeLapUid, onSel
         </select>
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: 'var(--spacing-xs)' }}>
+      <div style={{ flex: 1, overflowY: 'auto' }}>
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
           {filteredLaps.map(lap => {
             const isActive = lap.LapUID === activeLapUid;
             const sev = lap.max_severity?.toLowerCase();
-            const sevColor =
-              sev === 'high'
-                ? 'var(--severity-high)'
-                : sev === 'warning'
-                ? 'var(--severity-warning)'
-                : 'var(--severity-normal)';
+            const dotColor =
+              sev === 'high' ? 'var(--severity-high)' :
+              sev === 'warning' ? 'var(--severity-warning)' :
+              'var(--severity-normal)';
+
             return (
-              <li key={lap.LapUID}>
+              <li key={lap.LapUID} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
                 <button
                   onClick={() => onSelectLap(lap.LapUID)}
                   style={{
@@ -69,40 +73,44 @@ export const Sidebar: React.FC<SidebarProps> = ({ lapsIndex, activeLapUid, onSel
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    padding: '14px 16px 14px 19px',
-                    backgroundColor: isActive ? 'var(--surface-3)' : 'transparent',
-                    border: '1px solid transparent',
-                    borderRadius: '0',
+                    padding: '12px 16px 12px 14px',
+                    backgroundColor: isActive ? 'rgba(255,255,255,0.08)' : 'transparent',
+                    border: 'none',
                     textAlign: 'left',
-                    transition: 'background-color 0.15s ease',
-                    position: 'relative',
+                    transition: 'background-color 0.12s ease',
                     cursor: 'pointer',
+                    fontFamily: 'var(--font-body)',
                   }}
                 >
-                  <span
-                    aria-hidden
-                    style={{
-                      position: 'absolute',
-                      left: 0,
-                      top: 0,
-                      bottom: 0,
-                      width: '3px',
-                      backgroundColor: sevColor,
-                      opacity: isActive ? 1 : 0.35,
-                    }}
-                  />
-
-                  <div>
-                    <div style={{ fontWeight: isActive ? 600 : 500, color: isActive ? 'var(--text)' : 'var(--text-muted)', fontSize: '15px' }}>
-                      {lap.Year} {lap.GP}
-                    </div>
-                    <div style={{ fontSize: '13px', color: 'var(--text-dim)', marginTop: '4px' }}>
-                      {lap.Driver} • Lap {lap.LapNumber}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <span
+                      aria-hidden
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        backgroundColor: dotColor,
+                        flexShrink: 0,
+                        boxShadow: `0 0 6px ${dotColor}`,
+                      }}
+                    />
+                    <div>
+                      <div style={{
+                        fontWeight: isActive ? 600 : 500,
+                        color: isActive ? 'var(--text)' : 'var(--text-muted)',
+                        fontSize: '13px',
+                        letterSpacing: '0.01em',
+                      }}>
+                        {lap.Year} {lap.GP}
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        {lap.Driver} · Lap {lap.LapNumber}
+                      </div>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
                     <SeverityBadge severity={lap.max_severity} />
-                    <span style={{ fontSize: '13px', fontFamily: 'monospace', color: isActive ? 'var(--text-muted)' : 'var(--text-dim)' }}>
+                    <span style={{ fontSize: '12px', fontFamily: 'var(--font-body)', color: 'var(--text-muted)' }}>
                       {formatNumber(lap.max_anomaly_score, 2)}
                     </span>
                   </div>

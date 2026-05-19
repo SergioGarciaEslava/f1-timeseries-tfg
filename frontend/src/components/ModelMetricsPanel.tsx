@@ -12,7 +12,7 @@ export const ModelMetricsPanel: React.FC<ModelMetricsPanelProps> = ({ globalStat
 
   if (!metrics || metrics.length === 0) {
     return (
-      <div className="panel flex items-center justify-center text-muted" style={{ padding: 'var(--spacing-md)' }}>
+      <div className="text-muted" style={{ padding: 'var(--spacing-md) 0', fontSize: '13px' }}>
         No model metrics available.
       </div>
     );
@@ -28,16 +28,14 @@ export const ModelMetricsPanel: React.FC<ModelMetricsPanelProps> = ({ globalStat
   });
 
   return (
-    <div className="panel" style={{ padding: 'var(--spacing-md)' }}>
-      <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-dim)', marginBottom: '12px' }}>
-        Model Metrics & Selection
-      </div>
+    <div>
+      <div className="kicker" style={{ marginBottom: '12px' }}>Model Metrics &amp; Selection</div>
 
       <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '12px' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '12px', fontFamily: 'var(--font-body)' }}>
           <thead>
-            <tr style={{ color: 'var(--text-muted)', borderBottom: '1px solid var(--border)' }}>
-              <th style={{ textAlign: 'left', paddingBottom: '8px', fontWeight: 500 }}>Model</th>
+            <tr style={{ color: 'var(--text-muted)', borderBottom: '1px solid var(--border-medium)' }}>
+              <th style={{ textAlign: 'left', paddingBottom: '8px', fontWeight: 500, fontFamily: 'var(--font-display)', fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Model</th>
               <th style={{ paddingBottom: '8px', fontWeight: 500 }}>Test RMSE</th>
               <th style={{ paddingBottom: '8px', fontWeight: 500 }}>MAE</th>
               <th style={{ paddingBottom: '8px', fontWeight: 500 }}>R²</th>
@@ -49,19 +47,19 @@ export const ModelMetricsPanel: React.FC<ModelMetricsPanelProps> = ({ globalStat
             {merged.map((m) => {
               const isActive = m.model === globalState.active_model;
               return (
-                <tr key={m.model} style={{ borderBottom: '1px solid var(--border)', backgroundColor: isActive ? 'var(--surface-3)' : 'transparent' }}>
-                  <td style={{ textAlign: 'left', padding: '8px 4px', color: isActive ? 'var(--text)' : 'var(--text-muted)', fontWeight: isActive ? 500 : 400 }}>
-                    {m.model} {isActive && <span style={{ color: 'var(--accent-soft)', marginLeft: '4px' }}>★</span>}
+                <tr key={m.model} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                  <td style={{ textAlign: 'left', padding: '7px 4px', color: isActive ? 'var(--text)' : 'var(--text-muted)', fontWeight: isActive ? 600 : 400 }}>
+                    {m.model} {isActive && <span style={{ color: 'var(--accent)', marginLeft: '4px' }}>★</span>}
                   </td>
-                  <td style={{ padding: '8px 4px', fontFamily: 'ui-monospace, monospace', color: isActive ? 'var(--text)' : 'inherit' }}>{formatNumber(m.RMSE, 3)}</td>
-                  <td style={{ padding: '8px 4px', fontFamily: 'ui-monospace, monospace', color: isActive ? 'var(--text)' : 'inherit' }}>{formatNumber(m.MAE, 3)}</td>
-                  <td style={{ padding: '8px 4px', fontFamily: 'ui-monospace, monospace', color: m.R2 > 0.9 ? 'var(--severity-normal)' : m.R2 > 0.75 ? 'var(--text)' : 'var(--severity-warning)' }}>
+                  <td style={{ padding: '7px 4px', color: isActive ? 'var(--text)' : 'var(--text-muted)' }}>{formatNumber(m.RMSE, 3)}</td>
+                  <td style={{ padding: '7px 4px', color: isActive ? 'var(--text)' : 'var(--text-muted)' }}>{formatNumber(m.MAE, 3)}</td>
+                  <td style={{ padding: '7px 4px', color: m.R2 > 0.9 ? 'var(--severity-normal)' : m.R2 > 0.75 ? 'var(--text)' : 'var(--severity-warning)' }}>
                     {formatNumber(m.R2, 3)}
                   </td>
-                  <td style={{ padding: '8px 4px', fontFamily: 'ui-monospace, monospace', color: isActive ? 'var(--text)' : 'inherit' }}>
+                  <td style={{ padding: '7px 4px', color: isActive ? 'var(--text)' : 'var(--text-muted)' }}>
                     {formatNumber(m.selection_rmse_cv, 4)}
                   </td>
-                  <td style={{ padding: '8px 4px', color: 'var(--text-dim)' }}>
+                  <td style={{ padding: '7px 4px', color: 'var(--text-muted)', fontSize: '12px' }}>
                     {m.selection_source}
                   </td>
                 </tr>
@@ -73,16 +71,14 @@ export const ModelMetricsPanel: React.FC<ModelMetricsPanelProps> = ({ globalStat
 
       {globalState.optuna_best_params && globalState.active_model in globalState.optuna_best_params && (
         <>
-          <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-dim)', marginTop: '16px', marginBottom: '8px' }}>
-            Active Optuna Hyperparameters
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' }}>
+          <div className="kicker" style={{ marginTop: '16px', marginBottom: '8px', fontSize: '12px' }}>Active Optuna Hyperparameters</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', fontFamily: 'var(--font-body)' }}>
             {Object.entries(globalState.optuna_best_params[globalState.active_model])
               .filter(([key]) => key !== 'best_rmse_cv')
               .map(([key, value]) => (
-                <div key={key} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div key={key} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid var(--border-subtle)' }}>
                   <span style={{ color: 'var(--text-muted)' }}>{key}</span>
-                  <span style={{ fontFamily: 'ui-monospace, monospace', color: 'var(--text-dim)' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>
                     {typeof value === 'number' ? value.toFixed(4) : String(value)}
                   </span>
                 </div>

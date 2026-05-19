@@ -8,16 +8,13 @@ export const SeverityBadge: React.FC<SeverityBadgeProps> = ({ severity }) => {
   const norm = severity?.toLowerCase() || 'normal';
 
   let color = 'var(--severity-normal)';
-  let bg = 'var(--severity-normal-soft)';
-  let border = 'var(--severity-normal-border)';
+  let glow = 'rgba(0, 200, 83, 0.18)';
   if (norm === 'high') {
     color = 'var(--severity-high)';
-    bg = 'var(--severity-high-soft)';
-    border = 'var(--severity-high-border)';
+    glow = 'rgba(255, 24, 1, 0.20)';
   } else if (norm === 'warning') {
     color = 'var(--severity-warning)';
-    bg = 'var(--severity-warning-soft)';
-    border = 'var(--severity-warning-border)';
+    glow = 'rgba(255, 200, 0, 0.20)';
   }
 
   return (
@@ -25,15 +22,16 @@ export const SeverityBadge: React.FC<SeverityBadgeProps> = ({ severity }) => {
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        padding: '2px 8px',
-        borderRadius: '12px',
-        fontSize: '11px',
+        padding: '1px 6px',
+        borderRadius: '2px',
+        fontSize: '12px',
         fontWeight: 600,
-        letterSpacing: '0.04em',
+        letterSpacing: '0.06em',
         textTransform: 'uppercase',
+        fontFamily: 'var(--font-display)',
         color: color,
-        backgroundColor: bg,
-        border: `1px solid ${border}`,
+        backgroundColor: glow,
+        border: `1px solid ${color}`,
       }}
     >
       {norm}

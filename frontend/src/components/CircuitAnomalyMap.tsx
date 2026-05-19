@@ -66,7 +66,7 @@ function bandColor(band: ScoreBand) {
   if (band === 'warning') return 'var(--severity-warning)';
   if (band === 'medium') return 'var(--score-medium)';
   if (band === 'low') return 'var(--score-low)';
-  return 'var(--track-line)';
+  return 'var(--text-muted)';
 }
 
 function bandOpacity(band: ScoreBand) {
@@ -74,7 +74,7 @@ function bandOpacity(band: ScoreBand) {
   if (band === 'warning') return 1;
   if (band === 'medium') return 0.94;
   if (band === 'low') return 0.78;
-  return 0.54;
+  return 0.35;
 }
 
 function bandWidth(band: ScoreBand) {
@@ -192,7 +192,7 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
 
   if (!data) {
     return (
-      <div className="panel flex justify-center items-center text-muted" style={{ height: '100%' }}>
+      <div className="flex justify-center items-center text-muted" style={{ height: '100%' }}>
         No coordinate data (X,Y) for map.
       </div>
     );
@@ -232,28 +232,28 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
       >
         <defs>
           <filter id="track-soft-shadow" x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="0" dy="8" stdDeviation="8" floodColor="#000000" floodOpacity="0.34" />
+            <feDropShadow dx="0" dy="8" stdDeviation="8" floodColor="rgba(255,255,255,0.08)" floodOpacity="1" />
           </filter>
         </defs>
 
         <path
           d={basePath}
           fill="none"
-          stroke="var(--track-outer)"
+          stroke="var(--border-strong)"
           strokeWidth={22}
           strokeLinecap="round"
           strokeLinejoin="round"
           filter="url(#track-soft-shadow)"
-          opacity={0.72}
+          opacity={0.75}
         />
         <path
           d={basePath}
           fill="none"
-          stroke="var(--track-line)"
+          stroke="var(--text-muted)"
           strokeWidth={16}
           strokeLinecap="round"
           strokeLinejoin="round"
-          opacity={0.9}
+          opacity={0.55}
         />
 
         {points.map((point, index) => {
@@ -281,7 +281,7 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
             strokeWidth={20}
             strokeLinecap="butt"
             strokeLinejoin="round"
-            opacity={0.42}
+            opacity={0.35}
             style={{ pointerEvents: 'none' }}
           />
         )}
@@ -294,7 +294,7 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
             strokeWidth={22}
             strokeLinecap="butt"
             strokeLinejoin="round"
-            opacity={0.5}
+            opacity={0.45}
             style={{ pointerEvents: 'none' }}
           />
         )}

@@ -16,8 +16,8 @@ type Region = {
 
 function getSeverityColor(severity: 'high' | 'warning') {
   return severity === 'high'
-    ? 'var(--severity-high-strong)'
-    : 'var(--severity-warning-strong)';
+    ? 'var(--severity-high)'
+    : 'var(--severity-warning)';
 }
 
 function findNearestSample(telemetry: TelemetrySample[], distance: number) {

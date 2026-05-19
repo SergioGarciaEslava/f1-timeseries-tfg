@@ -23,20 +23,20 @@ interface TelemetryMiniChartProps {
 }
 
 const TELEMETRY_COLORS = {
-  actual: '#B3261E',
-  reference: '#2563EB',
-  predicted: '#7C3AED',
-  error: '#B3261E',
-  score: '#B3261E',
-  warningOverlay: 'rgba(234, 88, 12, 0.12)',
-  highOverlay: 'rgba(196, 0, 0, 0.14)',
-  thresholdHigh: '#C40000',
-  thresholdWarning: '#EA580C',
-  cursorHover: 'rgba(15, 23, 42, 0.34)',
-  cursorSelected: '#0F172A',
-  grid: 'rgba(15, 23, 42, 0.10)',
-  text: '#475569',
-  textDim: '#64748B',
+  actual: 'var(--series-actual)',
+  reference: 'var(--series-reference)',
+  predicted: 'var(--series-predicted)',
+  error: 'var(--series-actual)',
+  score: 'var(--series-actual)',
+  warningOverlay: 'rgba(255, 200, 0, 0.08)',
+  highOverlay: 'rgba(255, 24, 1, 0.16)',
+  thresholdHigh: 'var(--severity-high)',
+  thresholdWarning: 'var(--severity-warning)',
+  cursorHover: 'rgba(255, 255, 255, 0.20)',
+  cursorSelected: 'var(--text)',
+  grid: 'rgba(255, 255, 255, 0.07)',
+  text: 'var(--text-muted)',
+  textDim: 'var(--text-muted)',
 };
 
 type SeverityKey = 'high' | 'warning';
@@ -116,7 +116,7 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
       customdata,
       line: { color: colorActual, width: isScorePlot ? 3 : isErrorPlot ? 2.4 : 2.6, shape: yCol === 'Brake' ? 'hv' : 'linear' },
       fill: isScorePlot ? 'tozeroy' : undefined,
-      fillcolor: isScorePlot ? 'rgba(196, 0, 0, 0.12)' : undefined,
+      fillcolor: isScorePlot ? 'rgba(255, 24, 1, 0.08)' : undefined,
       hoverinfo: 'none',
     } as Partial<Plotly.PlotData>,
   ];
@@ -154,7 +154,6 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
 
   const shapes: Partial<Plotly.Shape>[] = [];
 
-  // Anomaly regions: warning first (under), high after (over) - subtle background
   buildSeverityRegions(telemetry, xCol, 'warning').forEach(r => {
     shapes.push({
       type: 'rect',
@@ -266,7 +265,6 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
     }
   }
 
-  // Selected vertical marker (persistent, subtle)
   if (selectedSample !== null) {
     const s = telemetry.find(t => t.SampleInLap === selectedSample);
     if (s) {
@@ -282,7 +280,6 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
     }
   }
 
-  // Hover/cursor vertical line (transient)
   if (cursorSample !== null && cursorSample !== selectedSample) {
     const s = telemetry.find(t => t.SampleInLap === cursorSample);
     if (s) {
@@ -312,21 +309,11 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
   return (
     <div
       className={`chart-card ${chartClassName ?? ''}`}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-      }}
+      style={{ display: 'flex', flexDirection: 'column' }}
     >
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '8px',
-        }}
-      >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
         <div>
-          <div style={{ fontSize: '14px', fontWeight: 600, color: TELEMETRY_COLORS.text }}>{title}</div>
+          <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)', fontFamily: 'var(--font-display)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>{title}</div>
           {latestValue !== undefined && (
             <div className="chart-card__value">
               {Number(latestValue).toFixed(yCol === 'RPM' ? 0 : 2)}
@@ -334,20 +321,13 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
             </div>
           )}
         </div>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', fontSize: '10px', color: TELEMETRY_COLORS.textDim, fontFamily: 'Inter, system-ui, sans-serif' }}>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             <span style={{ width: '14px', height: '2px', backgroundColor: colorActual }} /> Actual
           </span>
           {refCol && refTelemetry && refTelemetry.length > 0 && (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-              <span
-                style={{
-                  width: '14px',
-                  height: '0',
-                  borderTop: `1.5px dashed ${TELEMETRY_COLORS.reference}`,
-                }}
-              />{' '}
-              Ref
+              <span style={{ width: '14px', height: '0', borderTop: `1.5px dashed var(--series-reference)` }} /> Ref
             </span>
           )}
         </div>
@@ -357,7 +337,7 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
         layout={{
           paper_bgcolor: 'rgba(0,0,0,0)',
           plot_bgcolor: 'rgba(0,0,0,0)',
-          font: { color: TELEMETRY_COLORS.text, family: 'Inter, system-ui, sans-serif', size: 12 },
+          font: { color: 'var(--text-muted)', family: 'JetBrains Mono, monospace', size: 11 },
           margin: { l: 36, r: 10, t: 5, b: 24 },
           showlegend: false,
           hovermode: 'x unified',
@@ -366,7 +346,8 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
             showgrid: true,
             gridcolor: TELEMETRY_COLORS.grid,
             zeroline: false,
-            title: { text: xCol === 'Distance' ? 'Distance (m)' : 'Sample' },
+            title: { text: xCol === 'Distance' ? 'Distance (m)' : 'Sample', font: { size: 12, color: 'var(--text-muted)' } },
+            tickfont: { size: 12, color: 'var(--text-muted)' },
           },
           yaxis: {
             showgrid: true,
@@ -374,6 +355,7 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
             zeroline: false,
             range: yRange,
             fixedrange: false,
+            tickfont: { size: 12, color: 'var(--text-muted)' },
           },
           shapes,
         }}
@@ -415,20 +397,14 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({
   const refTelemetry = lapDetail.reference_telemetry;
 
   if (!telemetry || telemetry.length === 0) {
-    return <div className="panel flex justify-center items-center text-muted">No telemetry data.</div>;
+    return <div className="text-muted" style={{ padding: 'var(--spacing-md) 0' }}>No telemetry data.</div>;
   }
 
   const warningThreshold = globalState.thresholds.visual_warning_threshold ?? null;
   const threshold = globalState.thresholds.threshold;
 
   return (
-    <div
-      style={{
-        display: 'grid',
-      }}
-      className="telemetry-grid"
-      onMouseLeave={() => onHoverSample(null)}
-    >
+    <div className="telemetry-grid" onMouseLeave={() => onHoverSample(null)}>
       <div className="telemetry-grid__span-3">
         <TelemetryMiniChart
           title="Speed (km/h)"
