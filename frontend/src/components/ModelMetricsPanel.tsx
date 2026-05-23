@@ -6,7 +6,7 @@ interface ModelMetricsPanelProps {
   globalState: GlobalState;
 }
 
-export const ModelMetricsPanel: React.FC<ModelMetricsPanelProps> = ({ globalState }) => {
+const ModelMetricsPanelInner: React.FC<ModelMetricsPanelProps> = ({ globalState }) => {
   const metrics = globalState.model_metrics;
   const selection = globalState.model_selection || [];
 
@@ -89,3 +89,5 @@ export const ModelMetricsPanel: React.FC<ModelMetricsPanelProps> = ({ globalStat
     </div>
   );
 };
+
+export const ModelMetricsPanel = React.memo(ModelMetricsPanelInner);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { LapIndex } from '../data/types';
 import { SeverityBadge } from './SeverityBadge';
 import { formatNumber } from '../utils/formatters';
@@ -9,11 +9,17 @@ interface SidebarProps {
   onSelectLap: (lapUid: string) => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ lapsIndex, activeLapUid, onSelectLap }) => {
+const SidebarInner: React.FC<SidebarProps> = ({ lapsIndex, activeLapUid, onSelectLap }) => {
   const [filterGP, setFilterGP] = useState<string>('');
 
-  const uniqueGPs = Array.from(new Set(lapsIndex.map(l => l.GP))).sort();
-  const filteredLaps = lapsIndex.filter(lap => filterGP === '' || lap.GP === filterGP);
+  const uniqueGPs = useMemo(
+    () => Array.from(new Set(lapsIndex.map(l => l.GP))).sort(),
+    [lapsIndex],
+  );
+  const filteredLaps = useMemo(
+    () => lapsIndex.filter(lap => filterGP === '' || lap.GP === filterGP),
+    [lapsIndex, filterGP],
+  );
 
   return (
     <aside className="dashboard-sidebar" style={{
@@ -123,3 +129,5 @@ export const Sidebar: React.FC<SidebarProps> = ({ lapsIndex, activeLapUid, onSel
     </aside>
   );
 };
+
+export const Sidebar = React.memo(SidebarInner);

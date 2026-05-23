@@ -4,7 +4,7 @@ interface SeverityBadgeProps {
   severity: string;
 }
 
-export const SeverityBadge: React.FC<SeverityBadgeProps> = ({ severity }) => {
+const SeverityBadgeInner: React.FC<SeverityBadgeProps> = ({ severity }) => {
   const norm = severity?.toLowerCase() || 'normal';
 
   let color = 'var(--severity-normal)';
@@ -38,3 +38,5 @@ export const SeverityBadge: React.FC<SeverityBadgeProps> = ({ severity }) => {
     </span>
   );
 };
+
+export const SeverityBadge = React.memo(SeverityBadgeInner);

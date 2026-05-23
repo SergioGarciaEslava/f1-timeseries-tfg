@@ -13,7 +13,7 @@ interface GlobalExplainabilityPanelProps {
   shapGlobal: ShapGlobalRow[];
 }
 
-export const GlobalExplainabilityPanel: React.FC<GlobalExplainabilityPanelProps> = ({
+const GlobalExplainabilityPanelInner: React.FC<GlobalExplainabilityPanelProps> = ({
   shapGlobal,
 }) => {
   const filtered = shapGlobal.filter(s => !isExcludedFeature(s.feature));
@@ -56,3 +56,5 @@ export const GlobalExplainabilityPanel: React.FC<GlobalExplainabilityPanelProps>
     </div>
   );
 };
+
+export const GlobalExplainabilityPanel = React.memo(GlobalExplainabilityPanelInner);

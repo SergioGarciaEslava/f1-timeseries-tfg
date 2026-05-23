@@ -6,7 +6,7 @@ interface ExplainabilityPanelProps {
   shapLocal: ShapLocal[];
 }
 
-export const ExplainabilityPanel: React.FC<ExplainabilityPanelProps> = ({ shapLocal }) => {
+const ExplainabilityPanelInner: React.FC<ExplainabilityPanelProps> = ({ shapLocal }) => {
   if (!shapLocal || shapLocal.length === 0) {
     return (
       <div style={{ padding: 'var(--spacing-md) 0', textAlign: 'center' }}>
@@ -59,3 +59,5 @@ export const ExplainabilityPanel: React.FC<ExplainabilityPanelProps> = ({ shapLo
     </div>
   );
 };
+
+export const ExplainabilityPanel = React.memo(ExplainabilityPanelInner);

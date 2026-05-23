@@ -36,7 +36,7 @@ function findNearestSample(telemetry: TelemetrySample[], distance: number) {
   return nearest?.SampleInLap ?? null;
 }
 
-export const DistanceTimelineBar: React.FC<DistanceTimelineBarProps> = ({
+const DistanceTimelineBarInner: React.FC<DistanceTimelineBarProps> = ({
   telemetry,
   selectedSample,
   onSelectSample,
@@ -157,3 +157,5 @@ export const DistanceTimelineBar: React.FC<DistanceTimelineBarProps> = ({
     </div>
   );
 };
+
+export const DistanceTimelineBar = React.memo(DistanceTimelineBarInner);
