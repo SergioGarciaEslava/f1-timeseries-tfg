@@ -243,23 +243,14 @@ button {
   font-family: var(--font-body);
 }
 
-/* ── Prediction Error (inline, not card) ── */
-.prediction-error-block {
+/* ── Anomaly metrics (inline, not card) ── */
+.anomaly-metrics-block {
   padding: var(--spacing-md) 0;
   border-top: 1px solid var(--border-medium);
   border-bottom: 1px solid var(--border-medium);
 }
 
-.prediction-error-block > strong {
-  display: block;
-  margin: 6px 0 12px;
-  font-size: 32px;
-  line-height: 1;
-  font-family: var(--font-display);
-  font-weight: 600;
-}
-
-.prediction-error-block__rows {
+.anomaly-metrics-block__rows {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 6px 16px;
@@ -267,7 +258,7 @@ button {
   font-size: 12px;
 }
 
-.prediction-error-block__rows b {
+.anomaly-metrics-block__rows b {
   color: var(--text);
   font-weight: 500;
   font-family: var(--font-body);
