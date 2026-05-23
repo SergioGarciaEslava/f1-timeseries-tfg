@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchGlobalState, fetchLapsIndex, fetchLapDetail } from './data/dashboardData';
 import { GlobalState, LapIndex, LapDetail } from './data/types';
 import { DashboardLayout } from './components/DashboardLayout';
@@ -9,6 +9,8 @@ import { GlobalExplainabilityPanel } from './components/GlobalExplainabilityPane
 import { ModelMetricsPanel } from './components/ModelMetricsPanel';
 import { DistanceTimelineBar } from './components/DistanceTimelineBar';
 import { SelectedAnomalyPanel } from './components/SelectedAnomalyPanel';
+
+const EMPTY_LIST: never[] = [];
 
 function App() {
   const [globalState, setGlobalState] = useState<GlobalState | null>(null);
@@ -53,18 +55,47 @@ function App() {
     }
   }, [activeLapUid]);
 
+  const handleSelectLap = useCallback((lapUid: string) => {
+    setActiveLapUid(lapUid);
+  }, []);
+
+  const handleHoverSample = useCallback((sample: number | null) => {
+    setHoverSample(sample);
+  }, []);
+
+  const handleSelectSample = useCallback((sample: number | null) => {
+    setSelectedSample(sample);
+  }, []);
+
+  const cursorSample = useMemo(
+    () => (hoverSample !== null ? hoverSample : selectedSample),
+    [hoverSample, selectedSample],
+  );
+
+  const selectedTelemetrySample = useMemo(
+    () => activeLapDetail?.telemetry.find(t => t.SampleInLap === selectedSample),
+    [activeLapDetail, selectedSample],
+  );
+
+  const shapLocalForPanel = useMemo(
+    () => activeLapDetail?.selected_anomaly?.shap_local ?? EMPTY_LIST,
+    [activeLapDetail],
+  );
+
+  const shapGlobalForPanel = useMemo(
+    () => globalState?.shap_global ?? EMPTY_LIST,
+    [globalState],
+  );
+
   if (loading) return <div style={{ padding: '2rem', color: 'var(--text)', fontFamily: 'var(--font-body)' }}>Loading dashboard data...</div>;
   if (error) return <div style={{ padding: '2rem', color: 'var(--severity-high)', fontFamily: 'var(--font-body)' }}>Error: {error}</div>;
-
-  const cursorSample = hoverSample !== null ? hoverSample : selectedSample;
-  const selectedTelemetrySample = activeLapDetail?.telemetry.find(t => t.SampleInLap === selectedSample);
 
   return (
     <DashboardLayout
       globalState={globalState}
       lapsIndex={lapsIndex}
       activeLapUid={activeLapUid}
-      onSelectLap={setActiveLapUid}
+      onSelectLap={handleSelectLap}
     >
       {!activeLapDetail ? (
         <div className="flex items-center justify-center text-muted" style={{ height: '400px' }}>
@@ -85,8 +116,8 @@ function App() {
                 telemetry={activeLapDetail.telemetry}
                 selectedSample={selectedSample}
                 hoverSample={hoverSample}
-                onHoverSample={setHoverSample}
-                onSelectSample={setSelectedSample}
+                onHoverSample={handleHoverSample}
+                onSelectSample={handleSelectSample}
               />
             </div>
           </section>
@@ -96,8 +127,8 @@ function App() {
             <div className="lap-insight-grid">
               <div className="flex-col gap-lg" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 'var(--spacing-lg)' }}>
-                  <ExplainabilityPanel shapLocal={activeLapDetail.selected_anomaly?.shap_local || []} />
-                  <GlobalExplainabilityPanel shapGlobal={globalState?.shap_global || []} />
+                  <ExplainabilityPanel shapLocal={shapLocalForPanel} />
+                  <GlobalExplainabilityPanel shapGlobal={shapGlobalForPanel} />
                 </div>
               </div>
 
@@ -128,13 +159,13 @@ function App() {
               globalState={globalState!}
               cursorSample={cursorSample}
               selectedSample={selectedSample}
-              onHoverSample={setHoverSample}
-              onSelectSample={setSelectedSample}
+              onHoverSample={handleHoverSample}
+              onSelectSample={handleSelectSample}
             />
             <DistanceTimelineBar
               telemetry={activeLapDetail.telemetry}
               selectedSample={selectedSample}
-              onSelectSample={setSelectedSample}
+              onSelectSample={handleSelectSample}
             />
           </section>
         </div>
