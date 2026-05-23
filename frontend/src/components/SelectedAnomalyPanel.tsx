@@ -88,14 +88,10 @@ export const SelectedAnomalyPanel: React.FC<SelectedAnomalyPanelProps> = ({
       </div>
 
       <div
-        className="prediction-error-block"
+        className="anomaly-metrics-block"
         style={{ borderColor: severityColor(sample.severity), marginBottom: 'var(--spacing-md)' }}
       >
-        <span className="metric-label">Prediction error</span>
-        <strong style={{ color: severityColor(sample.severity) }}>
-          {formatNumber(sample.prediction_error, 3)}
-        </strong>
-        <div className="prediction-error-block__rows">
+        <div className="anomaly-metrics-block__rows">
           <span>Real y</span>
           <b className="font-mono">{formatNumber(sample.y_true, 3)}</b>
           <span>Predicted y</span>
