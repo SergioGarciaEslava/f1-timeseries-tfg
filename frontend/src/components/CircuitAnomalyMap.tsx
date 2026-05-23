@@ -29,7 +29,6 @@ type Pt = {
   throttle: number | null;
   brake: number | null;
   rpm: number | null;
-  predictionError: number;
 };
 
 function clamp(value: number, min = 0, max = 1) {
@@ -176,7 +175,6 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
       throttle: sample.Throttle,
       brake: sample.Brake,
       rpm: sample.RPM,
-      predictionError: sample.prediction_error ?? 0,
     }));
 
     const pointBySample: Record<number, Pt> = {};
@@ -331,8 +329,6 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
                 <b>{focusPoint.throttle?.toFixed(1) ?? '-'}%</b>
                 <span>Brake</span>
                 <b>{focusPoint.brake ?? '-'}</b>
-                <span>Error</span>
-                <b>{focusPoint.predictionError.toFixed(3)}</b>
               </div>
             </div>
           </foreignObject>

@@ -86,7 +86,7 @@ export interface TelemetrySample {
   nGear: number | null;
   DRS: number | null;
   y_delta_d_1s?: number;
-  prediction_error: number;
+  prediction_error?: number;
   absolute_error?: number;
   anomaly_score: number;
   severity: string;
