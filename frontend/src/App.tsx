@@ -80,7 +80,7 @@ function App() {
                 {activeLapDetail.metadata.Driver} · Lap {activeLapDetail.metadata.LapNumber}
               </div>
             </div>
-            <div className="circuit-map" style={{ minHeight: '420px' }}>
+            <div className="circuit-map-wrap" style={{ minHeight: '420px' }}>
               <CircuitAnomalyMap
                 telemetry={activeLapDetail.telemetry}
                 selectedSample={selectedSample}

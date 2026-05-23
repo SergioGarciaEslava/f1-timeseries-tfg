@@ -415,6 +415,12 @@ button {
 .legend-dot--high { background: var(--severity-high); }
 
 /* ── Circuit Map ── */
+.circuit-map-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
 .circuit-map {
   position: relative;
   width: 100%;
@@ -451,29 +457,36 @@ button {
   pointer-events: none;
 }
 
-.circuit-tooltip {
+.circuit-map__panel {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  min-width: 200px;
+  max-width: 240px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  box-sizing: border-box;
-  padding: 10px 12px;
+  gap: 10px;
   background: rgba(17, 19, 26, 0.96);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-sm);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.85);
+  color: var(--text);
   font-family: var(--font-body);
+  pointer-events: none;
 }
 
-.circuit-tooltip__top,
-.circuit-tooltip__score,
-.circuit-tooltip__grid {
+.circuit-map__panel-top,
+.circuit-map__panel-score,
+.circuit-map__panel-grid {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 4px 12px;
   align-items: baseline;
 }
 
-.circuit-tooltip span {
+.circuit-map__panel span {
   color: var(--text-dim);
   font-size: 10px;
   letter-spacing: 0.05em;
@@ -481,14 +494,14 @@ button {
   font-family: var(--font-display);
 }
 
-.circuit-tooltip strong,
-.circuit-tooltip b {
+.circuit-map__panel strong,
+.circuit-map__panel b {
   color: var(--text);
   font-family: var(--font-body);
   font-size: 12px;
 }
 
-.circuit-tooltip__score strong {
+.circuit-map__panel-score strong {
   color: var(--score-high);
   font-size: 18px;
   font-family: var(--font-display);

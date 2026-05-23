@@ -206,18 +206,6 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
       ? sampleHighlightPath(points, hoverSample)
       : '';
 
-  const tooltipW = 214;
-  const tooltipH = 142;
-  let tx = 0;
-  let ty = 0;
-  if (focusPoint) {
-    tx = focusPoint.x + 18;
-    ty = focusPoint.y - tooltipH / 2;
-    if (tx + tooltipW > CANVAS_W - 8) tx = focusPoint.x - tooltipW - 18;
-    if (ty < 8) ty = 8;
-    if (ty + tooltipH > CANVAS_H - 8) ty = CANVAS_H - tooltipH - 8;
-  }
-
   return (
     <div className="circuit-map">
       <svg
@@ -311,29 +299,30 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
           />
         ))}
 
-        {focusPoint && (
-          <foreignObject x={tx} y={ty} width={tooltipW} height={tooltipH} style={{ pointerEvents: 'none' }}>
-            <div className="circuit-tooltip">
-              <div className="circuit-tooltip__top">
-                <span>{hoverPoint ? 'Hover sample' : 'Selected sample'}</span>
-                <strong>{pointLabel(focusPoint)}</strong>
-              </div>
-              <div className="circuit-tooltip__score">
-                <span>Anomaly score</span>
-                <strong>{focusPoint.anomalyScore.toFixed(3)}</strong>
-              </div>
-              <div className="circuit-tooltip__grid">
-                <span>Speed</span>
-                <b>{focusPoint.speed?.toFixed(1) ?? '-'} km/h</b>
-                <span>Throttle</span>
-                <b>{focusPoint.throttle?.toFixed(1) ?? '-'}%</b>
-                <span>Brake</span>
-                <b>{focusPoint.brake ?? '-'}</b>
-              </div>
-            </div>
-          </foreignObject>
-        )}
       </svg>
+
+      {focusPoint && (
+        <div className="circuit-map__panel" aria-live="polite">
+          <div className="circuit-map__panel-top">
+            <span>{hoverPoint ? 'Hover sample' : 'Selected sample'}</span>
+            <strong>{pointLabel(focusPoint)}</strong>
+          </div>
+          <div className="circuit-map__panel-score">
+            <span>Anomaly score</span>
+            <strong>{focusPoint.anomalyScore.toFixed(3)}</strong>
+          </div>
+          <div className="circuit-map__panel-grid">
+            <span>Speed</span>
+            <b>{focusPoint.speed?.toFixed(1) ?? '-'} km/h</b>
+            <span>Throttle</span>
+            <b>{focusPoint.throttle?.toFixed(1) ?? '-'}%</b>
+            <span>Brake</span>
+            <b>{focusPoint.brake ?? '-'}</b>
+            <span>RPM</span>
+            <b>{focusPoint.rpm?.toFixed(0) ?? '-'}</b>
+          </div>
+        </div>
+      )}
 
       <div className="circuit-map__legend" aria-hidden="true">
         <span><i className="legend-line legend-line--track" />Track</span>
