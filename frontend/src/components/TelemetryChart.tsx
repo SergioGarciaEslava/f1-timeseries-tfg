@@ -16,7 +16,6 @@ interface TelemetryMiniChartProps {
   selectedSample: number | null;
   onHoverSample: (sample: number | null) => void;
   onSelectSample: (sample: number | null) => void;
-  isErrorPlot?: boolean;
   isScorePlot?: boolean;
   threshold?: number;
   warningThreshold?: number | null;
@@ -26,7 +25,6 @@ const TELEMETRY_COLORS = {
   actual: 'var(--series-actual)',
   reference: 'var(--series-reference)',
   predicted: 'var(--series-predicted)',
-  error: 'var(--series-actual)',
   score: 'var(--series-actual)',
   warningOverlay: 'rgba(255, 200, 0, 0.08)',
   highOverlay: 'rgba(255, 24, 1, 0.16)',
@@ -88,15 +86,12 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
   selectedSample,
   onHoverSample,
   onSelectSample,
-  isErrorPlot,
   isScorePlot,
   threshold,
   warningThreshold,
 }) => {
   const colorActual = isScorePlot
     ? TELEMETRY_COLORS.score
-    : isErrorPlot
-    ? TELEMETRY_COLORS.error
     : TELEMETRY_COLORS.actual;
 
   const hasDistance = telemetry.some(t => t.Distance !== null && t.Distance !== undefined);
@@ -114,7 +109,7 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
       type: 'scattergl',
       mode: 'lines',
       customdata,
-      line: { color: colorActual, width: isScorePlot ? 3 : isErrorPlot ? 2.4 : 2.6, shape: yCol === 'Brake' ? 'hv' : 'linear' },
+      line: { color: colorActual, width: isScorePlot ? 3 : 2.6, shape: yCol === 'Brake' ? 'hv' : 'linear' },
       fill: isScorePlot ? 'tozeroy' : undefined,
       fillcolor: isScorePlot ? 'rgba(255, 24, 1, 0.08)' : undefined,
       hoverinfo: 'none',
@@ -181,7 +176,7 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
     });
   });
 
-  if (isErrorPlot || isScorePlot) {
+  if (isScorePlot) {
     shapes.push({
       type: 'line',
       x0: 0,
@@ -215,53 +210,6 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
         y1: threshold,
         line: { color: TELEMETRY_COLORS.thresholdHigh, width: 1.7, dash: 'dash' },
       });
-    }
-  }
-
-  if (isErrorPlot) {
-    if (warningThreshold !== null && warningThreshold !== undefined && Number.isFinite(warningThreshold)) {
-      shapes.push(
-        {
-          type: 'line',
-          x0: 0,
-          x1: 1,
-          xref: 'paper',
-          y0: warningThreshold,
-          y1: warningThreshold,
-          line: { color: TELEMETRY_COLORS.thresholdWarning, width: 1.2, dash: 'dot' },
-        },
-        {
-          type: 'line',
-          x0: 0,
-          x1: 1,
-          xref: 'paper',
-          y0: -warningThreshold,
-          y1: -warningThreshold,
-          line: { color: TELEMETRY_COLORS.thresholdWarning, width: 1.2, dash: 'dot' },
-        },
-      );
-    }
-    if (threshold !== undefined && Number.isFinite(threshold)) {
-      shapes.push(
-        {
-          type: 'line',
-          x0: 0,
-          x1: 1,
-          xref: 'paper',
-          y0: threshold,
-          y1: threshold,
-          line: { color: TELEMETRY_COLORS.thresholdHigh, width: 1.6, dash: 'dash' },
-        },
-        {
-          type: 'line',
-          x0: 0,
-          x1: 1,
-          xref: 'paper',
-          y0: -threshold,
-          y1: -threshold,
-          line: { color: TELEMETRY_COLORS.thresholdHigh, width: 1.6, dash: 'dash' },
-        },
-      );
     }
   }
 
@@ -478,21 +426,6 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({
           selectedSample={selectedSample}
           onHoverSample={onHoverSample}
           onSelectSample={onSelectSample}
-        />
-      </div>
-      <div className="telemetry-grid__span-6">
-        <TelemetryMiniChart
-          title="Prediction Error"
-          yCol="prediction_error"
-          telemetry={telemetry}
-          refTelemetry={refTelemetry}
-          cursorSample={cursorSample}
-          selectedSample={selectedSample}
-          onHoverSample={onHoverSample}
-          onSelectSample={onSelectSample}
-          isErrorPlot={true}
-          threshold={threshold}
-          warningThreshold={warningThreshold}
         />
       </div>
     </div>
