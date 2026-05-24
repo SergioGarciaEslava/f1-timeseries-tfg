@@ -562,12 +562,13 @@ Esto evita que la selección visual quede dominada por el primer instante de cad
 
 `inspect_anomalies.py` carga primero las tablas ligeras de anomalías. Después decide qué vueltas necesita y solo entonces lee telemetría desde `final_dataset.parquet`.
 
-La referencia se elige con criterios contextuales:
+La referencia se elige con una cascada de 3 ámbitos (para en el primero que encuentra candidatos):
 
-- excluye la misma vuelta;
-- prioriza mismo piloto, año y GP;
-- considera `Compound`, `FreshTyre`, `Stint`, `TyreLife` y `LapNumber`;
-- usa menor score medio como desempate.
+- **Ámbito 0** (stint adyacente): mismo Driver, Year, GP, Stint, Compound, FreshTyre. Filtra candidatos con `anomaly_rate <= 0.02` (como máximo 2% de muestras anómalas). Ordena por cercanía en número de vuelta (N-1, N+1, N-2...) y menor mean_anomaly_score.
+- **Ámbito 1** (misma carrera): mismo Driver, Year, GP. Ordena por Compound, FreshTyre, Stint, TyreLife, LapNumber y menor score.
+- **Ámbito 2** (mismo circuito): mismo Driver, GP (cualquier año). Mismo criterio de ordenación que Ámbito 1.
+
+El criterio de normalidad en Ámbito 0 usa `anomaly_rate <= 0.02` en vez de `max_severity == "normal"` porque con q=0.99 el 98.9% de vueltas tienen al menos un sample por encima del umbral. El 2% de rate admite vueltas con comportamiento global claramente normal (mean_score ~0.73) frente a las target (~2.0+).
 
 La salida ayuda a explicar dónde aparece el residual alto:
 

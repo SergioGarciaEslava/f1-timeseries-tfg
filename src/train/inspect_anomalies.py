@@ -540,17 +540,19 @@ def buscar_vuelta_referencia(
     base_filter = lap_scores["LapUID"] != target_lap["LapUID"]
     same_driver_filter = base_filter & (lap_scores["Driver"] == target_lap["Driver"])
 
-    # Ambito 0: vecindad temporal dentro del mismo stint
-    # Nota: no filtramos PitInTime/PitOutTime porque es_vuelta_limpia ya
-    # descarta esas vueltas en la extraccion. El final_dataset solo tiene
-    # vueltas limpias.
+    # Ambito 0: vecindad temporal dentro del mismo stint.
+    # Criterio de "normalidad": anomaly_rate <= 2% en vez de max_severity=="normal".
+    # Con q=0.99, el 98.9% de vueltas tienen al menos 1 sample anomalo, asi que
+    # exigir severity perfecta descarta casi todos los candidatos. El 2% permite
+    # vueltas con comportamiento global claramente normal (mean_score ~0.73 vs
+    # ~2.0+ de las target).
     same_stint_filter = (
         same_driver_filter
         & (lap_scores["Year"] == target_lap["Year"])
         & (lap_scores["GP"] == target_lap["GP"])
         & (lap_scores["Stint"] == target_lap.get("Stint"))
         & (lap_scores["Compound"] == target_lap.get("Compound"))
-        & (lap_scores["max_severity"] == "normal")
+        & (lap_scores["anomaly_rate"] <= 0.02)
     )
 
     if target_lap.get("FreshTyre") is not None and pd.notna(
