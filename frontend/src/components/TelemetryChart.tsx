@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import Plot from 'react-plotly.js';
 import { LapDetail, GlobalState, TelemetrySample } from '../data/types';
 
@@ -72,7 +72,7 @@ function buildSeverityRegions(
   return regions;
 }
 
-const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
+const TelemetryMiniChartInner: React.FC<TelemetryMiniChartProps> = ({
   title,
   telemetry,
   refTelemetry,
@@ -94,154 +94,197 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
     ? TELEMETRY_COLORS.score
     : TELEMETRY_COLORS.actual;
 
-  const hasDistance = telemetry.some(t => t.Distance !== null && t.Distance !== undefined);
-  const xCol: 'Distance' | 'SampleInLap' = hasDistance ? 'Distance' : 'SampleInLap';
+  const xCol: 'Distance' | 'SampleInLap' = useMemo(() => {
+    const hasDistance = telemetry.some(t => t.Distance !== null && t.Distance !== undefined);
+    return hasDistance ? 'Distance' : 'SampleInLap';
+  }, [telemetry]);
 
-  const x = telemetry.map(t => t[xCol]);
-  const y = telemetry.map(t => t[yCol]) as number[];
-  const customdata = telemetry.map(t => t.SampleInLap);
+  const traces = useMemo<Partial<Plotly.PlotData>[]>(() => {
+    const x = telemetry.map(t => t[xCol]);
+    const y = telemetry.map(t => t[yCol]) as number[];
+    const customdata = telemetry.map(t => t.SampleInLap);
 
-  const traces: Partial<Plotly.PlotData>[] = [
-    {
-      x: x as number[],
-      y: y,
-      name: title,
-      type: 'scattergl',
-      mode: 'lines',
-      customdata,
-      line: { color: colorActual, width: isScorePlot ? 3 : 2.6, shape: yCol === 'Brake' ? 'hv' : 'linear' },
-      fill: isScorePlot ? 'tozeroy' : undefined,
-      fillcolor: isScorePlot ? 'rgba(255, 24, 1, 0.08)' : undefined,
-      hoverinfo: 'none',
-    } as Partial<Plotly.PlotData>,
-  ];
-
-  if (refCol && refTelemetry && refTelemetry.length > 0) {
-    traces.unshift({
-      x: refTelemetry.map(t => t[xCol]) as number[],
-      y: refTelemetry.map(t => t[refCol]) as number[],
-      name: `Ref ${title}`,
-      type: 'scattergl',
-      mode: 'lines',
-      customdata: refTelemetry.map(t => t.SampleInLap),
-      line: { color: TELEMETRY_COLORS.reference, width: 1.9, dash: 'dash' },
-      opacity: 0.95,
-      hoverinfo: 'none',
-    } as Partial<Plotly.PlotData>);
-  }
-
-  if (predictedCol) {
-    const py = telemetry.map(t => t[predictedCol]) as number[];
-    if (py.some(v => v !== null && v !== undefined && Number.isFinite(v as number))) {
-      traces.push({
+    const list: Partial<Plotly.PlotData>[] = [
+      {
         x: x as number[],
-        y: py,
-        name: `Predicted ${title}`,
+        y: y,
+        name: title,
         type: 'scattergl',
         mode: 'lines',
         customdata,
-        line: { color: TELEMETRY_COLORS.predicted, width: 1.7, dash: 'dot' },
-        opacity: 0.9,
+        line: { color: colorActual, width: isScorePlot ? 3 : 2.6, shape: yCol === 'Brake' ? 'hv' : 'linear' },
+        fill: isScorePlot ? 'tozeroy' : undefined,
+        fillcolor: isScorePlot ? 'rgba(255, 24, 1, 0.08)' : undefined,
+        hoverinfo: 'none',
+      } as Partial<Plotly.PlotData>,
+    ];
+
+    if (refCol && refTelemetry && refTelemetry.length > 0) {
+      list.unshift({
+        x: refTelemetry.map(t => t[xCol]) as number[],
+        y: refTelemetry.map(t => t[refCol]) as number[],
+        name: `Ref ${title}`,
+        type: 'scattergl',
+        mode: 'lines',
+        customdata: refTelemetry.map(t => t.SampleInLap),
+        line: { color: TELEMETRY_COLORS.reference, width: 1.9, dash: 'dash' },
+        opacity: 0.95,
         hoverinfo: 'none',
       } as Partial<Plotly.PlotData>);
     }
-  }
 
-  const shapes: Partial<Plotly.Shape>[] = [];
+    if (predictedCol) {
+      const py = telemetry.map(t => t[predictedCol]) as number[];
+      if (py.some(v => v !== null && v !== undefined && Number.isFinite(v as number))) {
+        list.push({
+          x: x as number[],
+          y: py,
+          name: `Predicted ${title}`,
+          type: 'scattergl',
+          mode: 'lines',
+          customdata,
+          line: { color: TELEMETRY_COLORS.predicted, width: 1.7, dash: 'dot' },
+          opacity: 0.9,
+          hoverinfo: 'none',
+        } as Partial<Plotly.PlotData>);
+      }
+    }
 
-  buildSeverityRegions(telemetry, xCol, 'warning').forEach(r => {
-    shapes.push({
-      type: 'rect',
-      x0: r.x0,
-      x1: r.x1,
-      y0: 0,
-      y1: 1,
-      yref: 'paper',
-      fillcolor: TELEMETRY_COLORS.warningOverlay,
-      line: { width: 0 },
-      layer: 'below',
+    return list;
+  }, [telemetry, refTelemetry, yCol, refCol, predictedCol, xCol, isScorePlot, title, colorActual]);
+
+  const staticShapes = useMemo<Partial<Plotly.Shape>[]>(() => {
+    const list: Partial<Plotly.Shape>[] = [];
+
+    buildSeverityRegions(telemetry, xCol, 'warning').forEach(r => {
+      list.push({
+        type: 'rect',
+        x0: r.x0,
+        x1: r.x1,
+        y0: 0,
+        y1: 1,
+        yref: 'paper',
+        fillcolor: TELEMETRY_COLORS.warningOverlay,
+        line: { width: 0 },
+        layer: 'below',
+      });
     });
-  });
-  buildSeverityRegions(telemetry, xCol, 'high').forEach(r => {
-    shapes.push({
-      type: 'rect',
-      x0: r.x0,
-      x1: r.x1,
-      y0: 0,
-      y1: 1,
-      yref: 'paper',
-      fillcolor: TELEMETRY_COLORS.highOverlay,
-      line: { width: 0 },
-      layer: 'below',
+    buildSeverityRegions(telemetry, xCol, 'high').forEach(r => {
+      list.push({
+        type: 'rect',
+        x0: r.x0,
+        x1: r.x1,
+        y0: 0,
+        y1: 1,
+        yref: 'paper',
+        fillcolor: TELEMETRY_COLORS.highOverlay,
+        line: { width: 0 },
+        layer: 'below',
+      });
     });
-  });
 
-  if (isScorePlot) {
-    shapes.push({
-      type: 'line',
-      x0: 0,
-      x1: 1,
-      xref: 'paper',
-      y0: 0,
-      y1: 0,
-      line: { color: TELEMETRY_COLORS.textDim, width: 1 },
-    });
-  }
-
-  if (isScorePlot) {
-    if (warningThreshold !== null && warningThreshold !== undefined && Number.isFinite(warningThreshold)) {
-      shapes.push({
+    if (isScorePlot) {
+      list.push({
         type: 'line',
         x0: 0,
         x1: 1,
         xref: 'paper',
-        y0: warningThreshold,
-        y1: warningThreshold,
-        line: { color: TELEMETRY_COLORS.thresholdWarning, width: 1.4, dash: 'dot' },
-      });
-    }
-    if (threshold !== undefined && Number.isFinite(threshold)) {
-      shapes.push({
-        type: 'line',
-        x0: 0,
-        x1: 1,
-        xref: 'paper',
-        y0: threshold,
-        y1: threshold,
-        line: { color: TELEMETRY_COLORS.thresholdHigh, width: 1.7, dash: 'dash' },
-      });
-    }
-  }
-
-  if (selectedSample !== null) {
-    const s = telemetry.find(t => t.SampleInLap === selectedSample);
-    if (s) {
-      shapes.push({
-        type: 'line',
-        x0: s[xCol],
-        x1: s[xCol],
         y0: 0,
-        y1: 1,
-        yref: 'paper',
-        line: { color: TELEMETRY_COLORS.cursorSelected, width: 1.4 },
+        y1: 0,
+        line: { color: TELEMETRY_COLORS.textDim, width: 1 },
       });
+      if (warningThreshold !== null && warningThreshold !== undefined && Number.isFinite(warningThreshold)) {
+        list.push({
+          type: 'line',
+          x0: 0,
+          x1: 1,
+          xref: 'paper',
+          y0: warningThreshold,
+          y1: warningThreshold,
+          line: { color: TELEMETRY_COLORS.thresholdWarning, width: 1.4, dash: 'dot' },
+        });
+      }
+      if (threshold !== undefined && Number.isFinite(threshold)) {
+        list.push({
+          type: 'line',
+          x0: 0,
+          x1: 1,
+          xref: 'paper',
+          y0: threshold,
+          y1: threshold,
+          line: { color: TELEMETRY_COLORS.thresholdHigh, width: 1.7, dash: 'dash' },
+        });
+      }
     }
-  }
 
-  if (cursorSample !== null && cursorSample !== selectedSample) {
-    const s = telemetry.find(t => t.SampleInLap === cursorSample);
-    if (s) {
-      shapes.push({
-        type: 'line',
-        x0: s[xCol],
-        x1: s[xCol],
-        y0: 0,
-        y1: 1,
-        yref: 'paper',
-        line: { color: TELEMETRY_COLORS.cursorHover, width: 1, dash: 'dot' },
-      });
+    return list;
+  }, [telemetry, xCol, isScorePlot, threshold, warningThreshold]);
+
+  const cursorShapes = useMemo<Partial<Plotly.Shape>[]>(() => {
+    const list: Partial<Plotly.Shape>[] = [];
+    if (selectedSample !== null) {
+      const s = telemetry.find(t => t.SampleInLap === selectedSample);
+      if (s) {
+        list.push({
+          type: 'line',
+          x0: s[xCol],
+          x1: s[xCol],
+          y0: 0,
+          y1: 1,
+          yref: 'paper',
+          line: { color: TELEMETRY_COLORS.cursorSelected, width: 1.4 },
+        });
+      }
     }
-  }
+    if (cursorSample !== null && cursorSample !== selectedSample) {
+      const s = telemetry.find(t => t.SampleInLap === cursorSample);
+      if (s) {
+        list.push({
+          type: 'line',
+          x0: s[xCol],
+          x1: s[xCol],
+          y0: 0,
+          y1: 1,
+          yref: 'paper',
+          line: { color: TELEMETRY_COLORS.cursorHover, width: 1, dash: 'dot' },
+        });
+      }
+    }
+    return list;
+  }, [telemetry, xCol, selectedSample, cursorSample]);
+
+  const shapes = useMemo(
+    () => [...staticShapes, ...cursorShapes],
+    [staticShapes, cursorShapes],
+  );
+
+  const layout = useMemo<Partial<Plotly.Layout>>(() => ({
+    paper_bgcolor: 'rgba(0,0,0,0)',
+    plot_bgcolor: 'rgba(0,0,0,0)',
+    font: { color: 'var(--text-muted)', family: 'JetBrains Mono, monospace', size: 11 },
+    margin: { l: 36, r: 10, t: 5, b: 24 },
+    showlegend: false,
+    hovermode: 'x unified',
+    dragmode: 'pan',
+    xaxis: {
+      showgrid: true,
+      gridcolor: TELEMETRY_COLORS.grid,
+      zeroline: false,
+      title: { text: xCol === 'Distance' ? 'Distance (m)' : 'Sample', font: { size: 12, color: 'var(--text-muted)' } },
+      tickfont: { size: 12, color: 'var(--text-muted)' },
+    },
+    yaxis: {
+      showgrid: true,
+      gridcolor: TELEMETRY_COLORS.grid,
+      zeroline: false,
+      range: yRange,
+      fixedrange: false,
+      tickfont: { size: 12, color: 'var(--text-muted)' },
+    },
+    shapes,
+  }), [xCol, yRange, shapes]);
+
+  const plotConfig = useMemo<Partial<Plotly.Config>>(() => ({ displayModeBar: false }), []);
 
   const selected = selectedSample !== null ? telemetry.find(t => t.SampleInLap === selectedSample) : undefined;
   const latestValue = selected ? (selected[yCol] as number | null | undefined) : undefined;
@@ -282,34 +325,10 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
       </div>
       <Plot
         data={traces}
-        layout={{
-          paper_bgcolor: 'rgba(0,0,0,0)',
-          plot_bgcolor: 'rgba(0,0,0,0)',
-          font: { color: 'var(--text-muted)', family: 'JetBrains Mono, monospace', size: 11 },
-          margin: { l: 36, r: 10, t: 5, b: 24 },
-          showlegend: false,
-          hovermode: 'x unified',
-          dragmode: 'pan',
-          xaxis: {
-            showgrid: true,
-            gridcolor: TELEMETRY_COLORS.grid,
-            zeroline: false,
-            title: { text: xCol === 'Distance' ? 'Distance (m)' : 'Sample', font: { size: 12, color: 'var(--text-muted)' } },
-            tickfont: { size: 12, color: 'var(--text-muted)' },
-          },
-          yaxis: {
-            showgrid: true,
-            gridcolor: TELEMETRY_COLORS.grid,
-            zeroline: false,
-            range: yRange,
-            fixedrange: false,
-            tickfont: { size: 12, color: 'var(--text-muted)' },
-          },
-          shapes,
-        }}
+        layout={layout}
         useResizeHandler={true}
         style={{ width: '100%', height: chartHeight }}
-        config={{ displayModeBar: false }}
+        config={plotConfig}
         onHover={(e: any) => {
           const sample = resolveSampleFromEvent(e);
           if (sample !== null) onHoverSample(sample);
@@ -323,6 +342,8 @@ const TelemetryMiniChart: React.FC<TelemetryMiniChartProps> = ({
     </div>
   );
 };
+
+const TelemetryMiniChart = React.memo(TelemetryMiniChartInner);
 
 interface TelemetryChartProps {
   lapDetail: LapDetail;
