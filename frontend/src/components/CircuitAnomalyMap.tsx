@@ -136,7 +136,7 @@ function sampleHighlightPath(points: Pt[], sample: number | null) {
   return segmentPaths.join(' ');
 }
 
-export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
+const CircuitAnomalyMapInner: React.FC<CircuitAnomalyMapProps> = ({
   telemetry,
   selectedSample,
   hoverSample,
@@ -206,6 +206,37 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
       ? sampleHighlightPath(points, hoverSample)
       : '';
 
+  const segments = useMemo(() => points.map((point, index) => {
+    const band = scoreBand(point, maxScore);
+    return (
+      <path
+        key={`segment-${point.sample}`}
+        d={smoothSegmentPath(points, index)}
+        fill="none"
+        stroke={bandColor(band)}
+        strokeWidth={bandWidth(band)}
+        strokeLinecap="butt"
+        strokeLinejoin="round"
+        opacity={bandOpacity(band)}
+        style={{ pointerEvents: 'none' }}
+      />
+    );
+  }), [points, maxScore]);
+
+  const hitzones = useMemo(() => points.map(point => (
+    <circle
+      key={`hit-${point.sample}`}
+      cx={point.x}
+      cy={point.y}
+      r={15}
+      fill="transparent"
+      style={{ cursor: 'pointer' }}
+      onMouseEnter={() => onHoverSample(point.sample)}
+      onFocus={() => onHoverSample(point.sample)}
+      onClick={() => onSelectSample(point.sample)}
+    />
+  )), [points, onHoverSample, onSelectSample]);
+
   return (
     <div className="circuit-map">
       <svg
@@ -242,22 +273,7 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
           opacity={0.55}
         />
 
-        {points.map((point, index) => {
-          const band = scoreBand(point, maxScore);
-          return (
-            <path
-              key={`segment-${point.sample}`}
-              d={smoothSegmentPath(points, index)}
-              fill="none"
-              stroke={bandColor(band)}
-              strokeWidth={bandWidth(band)}
-              strokeLinecap="butt"
-              strokeLinejoin="round"
-              opacity={bandOpacity(band)}
-              style={{ pointerEvents: 'none' }}
-            />
-          );
-        })}
+        {segments}
 
         {hoverPath && (
           <path
@@ -285,19 +301,7 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
           />
         )}
 
-        {points.map(point => (
-          <circle
-            key={`hit-${point.sample}`}
-            cx={point.x}
-            cy={point.y}
-            r={15}
-            fill="transparent"
-            style={{ cursor: 'pointer' }}
-            onMouseEnter={() => onHoverSample(point.sample)}
-            onFocus={() => onHoverSample(point.sample)}
-            onClick={() => onSelectSample(point.sample)}
-          />
-        ))}
+        {hitzones}
 
       </svg>
 
@@ -334,3 +338,5 @@ export const CircuitAnomalyMap: React.FC<CircuitAnomalyMapProps> = ({
     </div>
   );
 };
+
+export const CircuitAnomalyMap = React.memo(CircuitAnomalyMapInner);
