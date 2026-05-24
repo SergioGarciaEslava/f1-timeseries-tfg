@@ -578,17 +578,22 @@ La salida ayuda a explicar dónde aparece el residual alto:
 
 ## Dashboard React
 
-El dashboard original de Streamlit ha sido migrado a un frontend SPA (Single Page Application) moderno con React y Vite (`frontend/`).
+Frontend SPA (React + Vite + TypeScript) que consume los JSONs estáticos de la fase de exportación. Sin servidor backend, sin Python en el navegador.
 
-Pantallas y paneles principales:
-- filtros por año, GP, piloto, vuelta y muestra anómala (índice en sidebar);
-- mapa del circuito con coordenadas reales `X`/`Y` y anomalías superpuestas en SVG;
-- panel de anomalía seleccionada con `y_true`, `y_hat`, error firmado, score y umbrales;
-- métricas del modelo activo y KPIs globales;
-- paneles SHAP local y global si existen artefactos de explicabilidad;
-- gráfica sincronizada de telemetría usando Recharts (`Speed`, `Throttle`, `Brake`, `RPM`, `prediction_error`, `Distance`).
+Componentes principales:
 
-La app consume los artefactos de datos exportados durante el pipeline. No tiene lógica de backend, con lo que es completamente estática y ultrarrápida.
+- **Sidebar** — lista de vueltas anómalas (top N) filtrable por GP, con badge de severidad y score.
+- **CircuitAnomalyMap** — mapa SVG del circuito con coordenadas reales X/Y, coloreado por intensidad de anomaly score. Panel fijo en esquina superior izquierda con speed, throttle, brake, RPM y score de la muestra en hover/seleccion.
+- **TelemetryChart** — graficos Plotly (WebGL) multi-canal sincronizados: Speed y Anomaly Score (grandes), Throttle, Brake y RPM (secundarios). Superposicion de telemetria de referencia, regiones de severidad, lineas de umbral.
+- **DistanceTimelineBar** — barra horizontal de la vuelta con regiones de severidad y navegacion por click.
+- **SelectedAnomalyPanel** — metricas de la muestra seleccionada: y_true, y_hat, anomaly score.
+- **ModelMetricsPanel** — tabla comparativa de todos los modelos con modelo activo destacado e hiperparametros Optuna.
+- **ExplainabilityPanel** — SHAP local (top features de la muestra seleccionada).
+- **GlobalExplainabilityPanel** — SHAP global (top 10 features del modelo).
+
+Interaccion: cursor sincronizado entre mapa, graficos y barra de distancia (hover + click). Todos los componentes hoja estan envueltos en `React.memo`; datos derivados memoizados con `useMemo`; callbacks estabilizados con `useCallback`.
+
+La app consume los artefactos exportados a `frontend/public/data/`. Si falta SHAP u otros artefactos, muestra estados vacios informativos; nunca crashea ni fabrica datos.
 
 ## Problemas de memoria resueltos
 
