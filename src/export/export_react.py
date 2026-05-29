@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
@@ -93,8 +94,14 @@ def clean_dataframe_for_json(df: pd.DataFrame) -> list[dict]:
     """Limpia NA y convierte a lista de dicts optimizados."""
     if df.empty:
         return []
-    # Reemplazar NaN y NaT con None para que json.dump genere null válido
-    df_clean = df.where(pd.notnull(df), None)
+    # inf/NaN no son JSON validos (json.dump escribiria Infinity/NaN y rompen el
+    # parse del frontend). Pasamos inf a NaN y, sobre dtype object para que el None
+    # sobreviva (en float se recoerceria a NaN), convertimos los nulos en None -> null.
+    df_clean = (
+        df.replace([np.inf, -np.inf], np.nan)
+        .astype(object)
+        .where(lambda d: pd.notnull(d), None)
+    )
     return df_clean.to_dict(orient="records")
 
 
