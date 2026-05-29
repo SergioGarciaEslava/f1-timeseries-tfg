@@ -71,6 +71,35 @@ def cargar_nombres_tsfel_clasificados() -> list[str] | None:
     return None
 
 
+def split_lap_ids(lap_ids: pd.Series) -> tuple[list[str], list[str]]:
+    """Split determinista de LapUIDs en train/test.
+
+    Ordena los LapUID unicos antes de dividir para que el resultado dependa solo del
+    conjunto de vueltas y la semilla, no del orden de lectura del parquet. Esto permite
+    que la seleccion de features (fase 3, sobre base_dataset) y el entrenamiento (fase 5,
+    sobre final_dataset) obtengan EXACTAMENTE el mismo train, evitando que el test set
+    se filtre en la seleccion de features. Requiere que ambos datasets tengan el mismo
+    conjunto de LapUID (final_dataset se construye a partir de base_dataset).
+    """
+    unique_laps = pd.Index(lap_ids.drop_duplicates()).sort_values()
+    if len(unique_laps) < 2:
+        raise ValueError(
+            "Se necesitan al menos 2 vueltas para hacer el split train/test."
+        )
+
+    test_lap_count = max(1, int(round(len(unique_laps) * config.train.test_lap_ratio)))
+    test_lap_count = min(test_lap_count, len(unique_laps) - 1)
+
+    train_laps, test_laps = train_test_split(
+        unique_laps.to_numpy(),
+        test_size=test_lap_count,
+        random_state=config.train.random_state,
+        shuffle=True,
+    )
+
+    return sorted(train_laps.tolist()), sorted(test_laps.tolist())
+
+
 def dividir_por_vuelta() -> tuple[list[str], list[str]]:
     """Divide el dataset en train y test usando grupos completos de LapUID."""
     # Split por vuelta completa para evitar leakage entre muestras de la misma serie.
@@ -78,23 +107,8 @@ def dividir_por_vuelta() -> tuple[list[str], list[str]]:
         FINAL_DATASET_FILE,
         columns=["LapUID"],
         filters=obtener_filtros_dataset(),
-    )["LapUID"].drop_duplicates()
-    if len(lap_ids) < 2:
-        raise ValueError(
-            "Se necesitan al menos 2 vueltas para hacer el split train/test."
-        )
-
-    test_lap_count = max(1, int(round(len(lap_ids) * config.train.test_lap_ratio)))
-    test_lap_count = min(test_lap_count, len(lap_ids) - 1)
-
-    train_laps, test_laps = train_test_split(
-        lap_ids,
-        test_size=test_lap_count,
-        random_state=config.train.random_state,
-        shuffle=True,
-    )
-
-    return sorted(train_laps.tolist()), sorted(test_laps.tolist())
+    )["LapUID"]
+    return split_lap_ids(lap_ids)
 
 
 def guardar_informacion_division(

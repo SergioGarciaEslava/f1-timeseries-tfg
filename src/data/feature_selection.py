@@ -12,6 +12,7 @@ from sklearn.feature_selection import mutual_info_regression
 from src.config import config
 from src.data._summary import escribir_resumen
 from src.data.features import extraer_variables_tsfel_por_vuelta
+from src.train.data_loading import split_lap_ids
 from src.utils import imprimir_fase
 
 BASE_DATASET_FILE = config.paths.interim_data_dir / "base_dataset.parquet"
@@ -254,8 +255,13 @@ def ejecutar_seleccion_tsfel() -> None:
         return
 
     lap_ids = pd.read_parquet(BASE_DATASET_FILE, columns=["LapUID"])["LapUID"]
+    # Restringimos la seleccion a vueltas de train: usar el dataset completo aqui
+    # filtraria el test set (la MI y la imputacion por mediana verian vueltas que
+    # luego caen en test). split_lap_ids es determinista y comparte el train con la
+    # fase de entrenamiento.
+    train_lap_ids, _ = split_lap_ids(lap_ids)
     selected_laps = seleccionar_laps_muestra(
-        lap_ids,
+        pd.Series(train_lap_ids, name="LapUID"),
         max_laps=config.tsfel.selection_max_laps,
     )
     required_columns = list(
