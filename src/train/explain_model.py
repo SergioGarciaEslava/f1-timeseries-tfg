@@ -29,6 +29,31 @@ SHAP_GLOBAL_FILE = config.paths.artifacts_dir / "explainability" / "shap_global.
 SHAP_SUMMARY_FILE = config.paths.artifacts_dir / "explainability" / "shap_summary.json"
 
 
+# Modelos basados en arboles soportados por shap.TreeExplainer. El resto
+# (p.ej. LinearRegression) necesita un explainer distinto o TreeExplainer falla.
+_TREE_MODEL_CLASSES = {
+    "RandomForestRegressor",
+    "DecisionTreeRegressor",
+    "HistGradientBoostingRegressor",
+    "GradientBoostingRegressor",
+    "ExtraTreesRegressor",
+    "XGBRegressor",
+    "LGBMRegressor",
+}
+
+
+def _crear_explainer(modelo, background: np.ndarray) -> tuple[object, str]:
+    """Elige el explainer SHAP segun el tipo de modelo seleccionado.
+
+    TreeExplainer falla si el mejor modelo no es tree-based (p.ej. LinearRegression),
+    asi que para esos casos usamos LinearExplainer con la muestra global como background.
+    """
+    nombre_clase = type(modelo).__name__
+    if nombre_clase in _TREE_MODEL_CLASSES:
+        return shap.TreeExplainer(modelo), "TreeExplainer"
+    return shap.LinearExplainer(modelo, background), "LinearExplainer"
+
+
 def _verificar_prerrequisitos() -> tuple[dict, dict, pd.DataFrame] | None:
     """Verifica que existan el contrato, los metadatos y las anomalias antes de correr SHAP."""
     missing = []
@@ -131,9 +156,8 @@ def ejecutar_explicabilidad() -> None:
     X_global_reconstruido = reconstruir_matriz_features(raw_train_sample, contrato)
     X_global_escalado = scaler.transform(X_global_reconstruido)
 
-    print("Iniciando TreeExplainer...")
-    # TreeExplainer para RandomForest y XGBoost
-    explainer = shap.TreeExplainer(modelo)
+    explainer, explainer_name = _crear_explainer(modelo, X_global_escalado)
+    print(f"Iniciando {explainer_name} para {best_model_name}...")
 
     print("Calculando SHAP Global...")
     shap_values_global = explainer(X_global_escalado)
@@ -172,12 +196,21 @@ def ejecutar_explicabilidad() -> None:
         FINAL_DATASET_FILE, filters=[("LapUID", "in", laps_objetivo)]
     )
 
-    # Hacemos join exacto por muestra
+    # Hacemos join exacto por muestra. Arrastramos los metadatos de top_samples en el
+    # mismo merge para que queden alineados por fila con raw_anomalias (y por tanto con
+    # las matrices SHAP), en vez de accederlos por posicion (que se desalinea si el
+    # merge inner descarta filas).
+    meta_cols = [
+        col
+        for col in ["LapUID", "SampleInLap", "Year", "GP", "Driver", "LapNumber"]
+        if col in top_samples.columns
+    ]
     raw_anomalias = pd.merge(
-        top_samples[["LapUID", "SampleInLap"]],
+        top_samples[meta_cols],
         raw_dataset,
         on=["LapUID", "SampleInLap"],
         how="inner",
+        suffixes=("", "_raw"),
     )
 
     print(f"Reconstruyendo matriz local ({len(raw_anomalias)} filas)...")
@@ -192,14 +225,15 @@ def ejecutar_explicabilidad() -> None:
     resultados_locales = []
 
     for i in range(len(raw_anomalias)):
-        lap_uid = raw_anomalias.iloc[i]["LapUID"]
-        sample_in_lap = raw_anomalias.iloc[i]["SampleInLap"]
+        fila = raw_anomalias.iloc[i]
+        lap_uid = fila["LapUID"]
+        sample_in_lap = fila["SampleInLap"]
 
-        # Opcional: extraer año, gp, piloto, lap si estan en las anomalias top
-        row_year = top_samples.iloc[i].get("Year", np.nan)
-        row_gp = top_samples.iloc[i].get("GP", "")
-        row_driver = top_samples.iloc[i].get("Driver", "")
-        row_lap = top_samples.iloc[i].get("LapNumber", np.nan)
+        # Metadatos alineados por fila (provienen de top_samples via merge por claves).
+        row_year = fila.get("Year", np.nan)
+        row_gp = fila.get("GP", "")
+        row_driver = fila.get("Driver", "")
+        row_lap = fila.get("LapNumber", np.nan)
 
         for j, nombre_feature in enumerate(nombres_features):
             shap_val = matriz_shap_local[i, j]
@@ -255,7 +289,7 @@ def ejecutar_explicabilidad() -> None:
     summary = {
         "status": "ok",
         "model_name": best_model_name,
-        "explainer": "TreeExplainer",
+        "explainer": explainer_name,
         "samples_explained": len(raw_anomalias),
         "max_features_per_sample": config.explainability.max_features_per_sample,
         "background_samples": config.explainability.background_samples,  # No lo usa TreeExplainer activamente, pero se anota
