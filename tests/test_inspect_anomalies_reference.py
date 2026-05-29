@@ -18,6 +18,12 @@ class TestReferenceLapSelection(unittest.TestCase):
         for col in ["TyreLife", "mean_anomaly_score", "LapUID", "LapNumber"]:
             if col not in base.columns:
                 base[col] = np.nan
+        # El ambito 0 de buscar_vuelta_referencia filtra por anomaly_rate <= 0.02.
+        # Lo derivamos de max_severity (normal => 0.0, resto => 0.5) para que los
+        # tests no queden acoplados al valor exacto del umbral.
+        if "anomaly_rate" not in base.columns:
+            severity = base.get("max_severity", "normal")
+            base["anomaly_rate"] = np.where(severity == "normal", 0.0, 0.5)
         return base
 
     def test_prefiere_vuelta_vecina_mismo_stint(self):
