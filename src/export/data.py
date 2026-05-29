@@ -220,14 +220,27 @@ def cargar_shap_global() -> pd.DataFrame:
     return _leer_parquet(config.paths.explainability_dir / "shap_global.parquet")
 
 
-def cargar_shap_local(lap_uid: str, sample_in_lap: int) -> pd.DataFrame:
-    shap_local = _leer_parquet(config.paths.explainability_dir / "shap_local.parquet")
+def cargar_shap_local_completo() -> pd.DataFrame:
+    """Carga el parquet SHAP local completo una sola vez (para iterar en memoria)."""
+    return _leer_parquet(config.paths.explainability_dir / "shap_local.parquet")
+
+
+def filtrar_shap_local(
+    shap_local: pd.DataFrame, lap_uid: str, sample_in_lap: int
+) -> pd.DataFrame:
+    """Filtra el SHAP local ya cargado por (LapUID, SampleInLap)."""
     if shap_local.empty:
         return pd.DataFrame()
     mask = (shap_local["LapUID"].astype(str) == str(lap_uid)) & (
         shap_local["SampleInLap"].astype(int) == int(sample_in_lap)
     )
     return shap_local.loc[mask].sort_values("rank")
+
+
+def cargar_shap_local(lap_uid: str, sample_in_lap: int) -> pd.DataFrame:
+    """Carga y filtra el SHAP local de una muestra. Recarga el parquet en cada llamada;
+    en bucles usa cargar_shap_local_completo + filtrar_shap_local."""
+    return filtrar_shap_local(cargar_shap_local_completo(), lap_uid, sample_in_lap)
 
 
 def cargar_telemetria_vuelta(

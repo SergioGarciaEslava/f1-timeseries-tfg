@@ -51,9 +51,7 @@ def lookup_reference_metadata(
     """Busca metadata de la vuelta de referencia en inspected_anomalies_summary.csv."""
     if inspected_summary.empty:
         return None
-    row = inspected_summary.loc[
-        inspected_summary["LapUID"].astype(str) == str(lap_uid)
-    ]
+    row = inspected_summary.loc[inspected_summary["LapUID"].astype(str) == str(lap_uid)]
     if row.empty:
         return None
     ref = row.iloc[0].get("reference_lap_uid")
@@ -296,6 +294,12 @@ def ejecutar_export_react() -> None:
     if shap_summary and shap_summary.get("status") != "skipped":
         shap_available = True
 
+    # Cargamos el parquet SHAP local una sola vez y filtramos en memoria dentro del
+    # bucle, en vez de releerlo entero por cada vuelta.
+    shap_local_df = (
+        export_data.cargar_shap_local_completo() if shap_available else pd.DataFrame()
+    )
+
     logging.info("Extrayendo telemetría detallada por vuelta...")
     for i, row in top_laps.iterrows():
         lap_uid = str(row["LapUID"])
@@ -323,7 +327,9 @@ def ejecutar_export_react() -> None:
         # SHAP
         shap_local = []
         if shap_available and pd.notnull(top_sample):
-            shap_df = export_data.cargar_shap_local(lap_uid, int(top_sample))
+            shap_df = export_data.filtrar_shap_local(
+                shap_local_df, lap_uid, int(top_sample)
+            )
             if not shap_df.empty:
                 shap_df = round_floats(shap_df.head(10))  # Top 10 features
                 shap_local = clean_dataframe_for_json(shap_df)
