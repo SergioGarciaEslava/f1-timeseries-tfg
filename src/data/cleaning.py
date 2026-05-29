@@ -12,12 +12,14 @@ def es_vuelta_limpia(lap_row: pd.Series, clean_track_status: str) -> bool:
     marcadas como imprecisas. Su dinamica no es la del ritmo de carrera, asi
     que entrenar con ellas degrada el modelo.
     """
-    is_accurate = bool(lap_row.get("IsAccurate", True))
+    # Defaults conservadores: si faltan IsAccurate o TrackStatus no podemos garantizar
+    # que la vuelta sea de ritmo de carrera, asi que la descartamos en vez de aceptarla.
+    is_accurate = bool(lap_row.get("IsAccurate", False))
     has_no_pit = pd.isna(lap_row.get("PitInTime")) and pd.isna(
         lap_row.get("PitOutTime")
     )
     is_not_deleted = not bool(lap_row.get("Deleted", False))
-    track_status = str(lap_row.get("TrackStatus", clean_track_status))
+    track_status = str(lap_row.get("TrackStatus", ""))
     has_green_flag = track_status == str(clean_track_status)
 
     return is_accurate and has_no_pit and is_not_deleted and has_green_flag
