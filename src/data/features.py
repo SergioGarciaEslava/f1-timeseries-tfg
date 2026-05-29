@@ -56,7 +56,10 @@ def anadir_variables_fisicas(
     delta_x = data_with_features["X"].diff()
     delta_y = data_with_features["Y"].diff()
     angle = np.arctan2(delta_y, delta_x)
-    data_with_features["AngleChange"] = angle.diff().abs()
+    # Envolvemos la diferencia a [-pi, pi]: sin esto, cruzar +-180 deg de rumbo
+    # (p.ej. -179 -> +179, giro real de 2 deg) produciria un salto espurio de ~358 deg.
+    angle_diff = (angle.diff() + np.pi) % (2 * np.pi) - np.pi
+    data_with_features["AngleChange"] = angle_diff.abs()
 
     data_with_features["Acceleration"] = data_with_features["Acceleration"].fillna(0.0)
     data_with_features["AngleChange"] = data_with_features["AngleChange"].fillna(0.0)
