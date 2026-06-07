@@ -13,34 +13,74 @@ import numpy as np
 import pandas as pd
 
 from src.config import config
-from src.train.preprocessing import reconstruir_matriz_features
+from src.train.preprocessing import (
+    construir_contrato_features,
+    preparar_variables,
+    reconstruir_matriz_features,
+)
 
 METADATA_FILE = config.paths.models_dir / "model_metadata.json"
 CONTRACT_FILE = config.paths.models_dir / "feature_columns.json"
 PREDICTIONS_FILE = config.paths.artifacts_dir / "test_predictions.parquet"
 DATASET_FILE = config.paths.processed_data_dir / "final_dataset.parquet"
 
+_ARTIFACTS_PRESENT = all(
+    [
+        METADATA_FILE.exists(),
+        CONTRACT_FILE.exists(),
+        PREDICTIONS_FILE.exists(),
+        DATASET_FILE.exists(),
+    ]
+)
 
-class TestModelContract(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        # Skip if artifacts don't exist
-        cls.missing_artifacts = not all(
-            [
-                METADATA_FILE.exists(),
-                CONTRACT_FILE.exists(),
-                PREDICTIONS_FILE.exists(),
-                DATASET_FILE.exists(),
-            ]
+
+class TestModelContractSynthetic(unittest.TestCase):
+    def test_reconstruir_matriz_features_recreates_training_columns(self):
+        train = pd.DataFrame(
+            {
+                "LapUID": ["L1", "L2", "L3"],
+                "Year": [2021, 2021, 2022],
+                "GP": ["Bahrain", "Monaco", "Bahrain"],
+                "Driver": ["VER", "HAM", "VER"],
+                "LapNumber": [1, 2, 3],
+                "SampleInLap": [0, 0, 0],
+                "Speed": [100.0, 110.0, 120.0],
+                "FreshTyre": [True, False, True],
+                "y_delta_d_1s": [10.0, 11.0, 12.0],
+            }
+        )
+        test = pd.DataFrame(
+            {
+                "LapUID": ["L4"],
+                "Year": [2023],
+                "GP": ["Silverstone"],
+                "Driver": ["ALO"],
+                "LapNumber": [4],
+                "SampleInLap": [0],
+                "Speed": [130.0],
+                "FreshTyre": [False],
+                "y_delta_d_1s": [13.0],
+            }
         )
 
+        x_train, _, _, _, _ = preparar_variables(train.copy(), test.copy())
+        contrato = construir_contrato_features(train, x_train)
+
+        reconstructed = reconstruir_matriz_features(test, contrato)
+
+        self.assertEqual(
+            reconstructed.columns.tolist(), contrato["encoded_feature_order"]
+        )
+        self.assertIn("Speed", reconstructed.columns)
+        self.assertEqual(len(reconstructed), 1)
+
+
+@unittest.skipUnless(
+    _ARTIFACTS_PRESENT, "Model artifacts not present; run the pipeline first."
+)
+class TestModelContractIntegration(unittest.TestCase):
     def test_reconstruccion_predicciones(self):
         """La matriz reconstruida produce las mismas predicciones que el test original."""
-        if self.missing_artifacts:
-            self.skipTest(
-                "Artefactos de entrenamiento no encontrados. Ejecuta train primero."
-            )
-
         # 1. Cargamos metadatos y contrato
         with open(METADATA_FILE, "r") as f:
             metadata = json.load(f)

@@ -271,10 +271,6 @@ def ejecutar_entrenamiento() -> None:
     train_data = cargar_tabla_division(sampled_train_laps, training_columns)
     test_data = cargar_tabla_division(sampled_test_laps, training_columns)
 
-    # IMPORTANTE: Guardamos una copia de train_data crudo antes de prepararlo
-    # para poder construir el contrato correctamente
-    raw_train_data = train_data.copy()
-
     guardar_informacion_division(
         train_laps=train_laps,
         test_laps=test_laps,
@@ -291,17 +287,15 @@ def ejecutar_entrenamiento() -> None:
     x_train, x_test, y_train, y_test, test_info = preparar_variables(
         train_data, test_data
     )
-    del train_data, test_data
-    gc.collect()
 
     print("Construyendo contrato del modelo...")
-    contrato = construir_contrato_features(raw_train_data, x_train)
+    contrato = construir_contrato_features(train_data, x_train)
     contrato_file = config.paths.models_dir / "feature_columns.json"
     with open(contrato_file, "w") as f:
         json.dump(contrato, f, indent=2)
     print(f"Contrato de features guardado en: {contrato_file}")
 
-    del raw_train_data
+    del train_data, test_data
     gc.collect()
 
     scaler = StandardScaler(copy=False)
