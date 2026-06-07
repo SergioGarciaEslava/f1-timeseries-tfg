@@ -125,6 +125,25 @@ def construir_tabla_seleccion_frontend(
     return sorted(rows, key=lambda r: r["selection_rmse_cv"])
 
 
+def _validar_prerrequisitos_export() -> list[str]:
+    anomaly_scores_path = config.paths.anomaly_dir / "anomaly_scores.parquet"
+    anomaly_by_lap_path = config.paths.anomaly_dir / "anomaly_by_lap.parquet"
+    final_dataset_path = config.paths.processed_data_dir / "final_dataset.parquet"
+    missing = []
+    if not anomaly_scores_path.exists():
+        missing.append("anomaly_scores.parquet")
+    if not anomaly_by_lap_path.exists():
+        missing.append("anomaly_by_lap.parquet")
+    if not final_dataset_path.exists():
+        missing.append("final_dataset.parquet")
+    return missing
+
+
+def _cargar_inspected_summary() -> pd.DataFrame:
+    inspected_path = config.paths.anomaly_dir / "inspected_anomalies_summary.csv"
+    return pd.read_csv(inspected_path) if inspected_path.exists() else pd.DataFrame()
+
+
 def ejecutar_export_react() -> None:
     top_n = config.anomaly.top_n
     output_dir = Path(config.paths.react_data_dir)
@@ -135,17 +154,7 @@ def ejecutar_export_react() -> None:
     laps_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Validar artefactos esenciales
-    anomaly_scores_path = config.paths.anomaly_dir / "anomaly_scores.parquet"
-    anomaly_by_lap_path = config.paths.anomaly_dir / "anomaly_by_lap.parquet"
-    final_dataset_path = config.paths.processed_data_dir / "final_dataset.parquet"
-
-    missing = []
-    if not anomaly_scores_path.exists():
-        missing.append("anomaly_scores.parquet")
-    if not anomaly_by_lap_path.exists():
-        missing.append("anomaly_by_lap.parquet")
-    if not final_dataset_path.exists():
-        missing.append("final_dataset.parquet")
+    missing = _validar_prerrequisitos_export()
 
     if missing:
         logging.error(f"Faltan artefactos esenciales: {', '.join(missing)}")
@@ -160,11 +169,7 @@ def ejecutar_export_react() -> None:
     metrics_df = export_data.cargar_model_metrics()
     metadata = export_data.cargar_model_metadata()
 
-    # Cargar inspected summary para referencias (Phase 8)
-    inspected_path = config.paths.anomaly_dir / "inspected_anomalies_summary.csv"
-    inspected_summary = (
-        pd.read_csv(inspected_path) if inspected_path.exists() else pd.DataFrame()
-    )
+    inspected_summary = _cargar_inspected_summary()
 
     # 3. Extraer top N vueltas
     logging.info(f"Seleccionando top {top_n} vueltas anómalas...")
