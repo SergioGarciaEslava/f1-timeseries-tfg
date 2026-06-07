@@ -234,6 +234,7 @@ def filtrar_shap_local(
 
 def cargar_telemetria_vuelta(
     lap_uid: str,
+    columns: list[str] | None = None,
 ) -> pd.DataFrame:
     path = config.paths.processed_data_dir / "final_dataset.parquet"
     if not path.exists() or not lap_uid:
@@ -241,9 +242,10 @@ def cargar_telemetria_vuelta(
 
     dataset = ds.dataset(path, format="parquet")
     available = set(dataset.schema.names)
-    columns = [column for column in TELEMETRY_COLUMNS if column in available]
+    requested_columns = TELEMETRY_COLUMNS if columns is None else columns
+    columns_to_use = [column for column in requested_columns if column in available]
     table = dataset.to_table(
-        columns=columns,
+        columns=columns_to_use,
         filter=pc.field("LapUID") == str(lap_uid),
     )
     return table.to_pandas()

@@ -12,8 +12,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import pyarrow.compute as pc
-import pyarrow.dataset as ds
 
 from src.config import config
 from src.export import data as export_data
@@ -23,27 +21,6 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
 # Columnas adicionales que podríamos querer para React que no estaban en export_data.TELEMETRY_COLUMNS
 REACT_TELEMETRY_COLUMNS = export_data.TELEMETRY_COLUMNS + ["nGear", "DRS"]
-
-
-def get_telemetry_for_react(lap_uid: str) -> pd.DataFrame:
-    """Carga telemetría extendida optimizada para exportación React."""
-    path = config.paths.processed_data_dir / "final_dataset.parquet"
-    if not path.exists() or not lap_uid:
-        return pd.DataFrame()
-
-    dataset = ds.dataset(path, format="parquet")
-    available = set(dataset.schema.names)
-    columns = [col for col in REACT_TELEMETRY_COLUMNS if col in available]
-
-    try:
-        table = dataset.to_table(
-            columns=columns,
-            filter=pc.field("LapUID") == str(lap_uid),
-        )
-        return table.to_pandas()
-    except Exception as e:
-        logging.warning(f"No se pudo cargar telemetría para LapUID {lap_uid}: {e}")
-        return pd.DataFrame()
 
 
 def lookup_reference_metadata(
@@ -189,17 +166,6 @@ def ejecutar_export_react() -> None:
         pd.read_csv(inspected_path) if inspected_path.exists() else pd.DataFrame()
     )
 
-    # Resolver prediction_error si no existe (convención: y_hat - y_true)
-    if "prediction_error" not in scores.columns and "signed_residual" in scores.columns:
-        scores["prediction_error"] = scores["signed_residual"]
-    elif "prediction_error" not in scores.columns and {"y_true", "y_hat"} <= set(
-        scores.columns
-    ):
-        scores["prediction_error"] = scores["y_hat"] - scores["y_true"]
-
-    if "anomaly_score" not in scores.columns and "prediction_error" in scores.columns:
-        scores["anomaly_score"] = scores["prediction_error"].abs()
-
     # 3. Extraer top N vueltas
     logging.info(f"Seleccionando top {top_n} vueltas anómalas...")
     if "max_severity" in anomaly_by_lap.columns:
@@ -314,14 +280,18 @@ def ejecutar_export_react() -> None:
 
         # Telemetría + scores
         lap_scores = scores.loc[scores["LapUID"].astype(str) == lap_uid].copy()
-        telemetry = get_telemetry_for_react(lap_uid)
+        telemetry = export_data.cargar_telemetria_vuelta(
+            lap_uid, columns=REACT_TELEMETRY_COLUMNS
+        )
         if not telemetry.empty:
             telemetry = export_data.unir_telemetria_con_scores(telemetry, lap_scores)
 
         # Referencia: consumir inspected_summary en vez de recalcular
         ref_metadata = lookup_reference_metadata(lap_uid, inspected_summary)
         telemetry_ref = (
-            get_telemetry_for_react(ref_metadata["LapUID"])
+            export_data.cargar_telemetria_vuelta(
+                ref_metadata["LapUID"], columns=REACT_TELEMETRY_COLUMNS
+            )
             if ref_metadata and ref_metadata.get("LapUID")
             else pd.DataFrame()
         )
