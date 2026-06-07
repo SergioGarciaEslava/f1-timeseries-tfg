@@ -62,19 +62,6 @@ ANOMALY_RESULT_DTYPES = {
 }
 
 
-def _a_valor_json(value: Any) -> Any:
-    if isinstance(value, (np.integer,)):
-        return int(value)
-    if isinstance(value, (np.floating,)):
-        number = float(value)
-        if np.isnan(number):
-            return None
-        return number
-    if pd.isna(value):
-        return None
-    return value
-
-
 def _guardar_json(path: Path, payload: Any) -> None:
     with open(path, "w", encoding="utf-8") as file:
         json.dump(payload, file, indent=2, ensure_ascii=False)

@@ -387,7 +387,6 @@ class OptunaConfig:
 
 @dataclass
 class AnomalyConfig:
-    model_name: str = "best"
     score_type: str = "absolute_prediction_error"
     threshold_method: str = "quantile"
     # el umbral se calcula sobre train para no filtrar con informacion del futuro.
