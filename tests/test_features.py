@@ -47,9 +47,7 @@ class TestFeatures(unittest.TestCase):
             }
         )
 
-        result = anadir_variables_ventana_movil(
-            lap, sample_rate_hz=1, window_seconds=2
-        )
+        result = anadir_variables_ventana_movil(lap, sample_rate_hz=1, window_seconds=2)
 
         self.assertEqual(len(result), 2)
         self.assertIn("Speed_mean", result.columns)
