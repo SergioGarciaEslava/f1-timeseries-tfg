@@ -248,42 +248,6 @@ def seleccionar_vueltas_anomalas_principales(
     return ranking.head(int(config.anomaly.plots_top_laps)).copy()
 
 
-def construir_fila_referencia_faltante(target_lap: pd.Series) -> dict[str, object]:
-    """Construye una fila resumen cuando no se encuentra referencia para una vuelta.
-
-    Recibe:
-        target_lap: Fila que describe la vuelta anomala que se quiere inspeccionar.
-
-    Devuelve:
-        Un diccionario con los datos generados.
-    """
-    return {
-        "LapUID": target_lap["LapUID"],
-        "Driver": target_lap["Driver"],
-        "GP": target_lap["GP"],
-        "Year": target_lap["Year"],
-        "mean_anomaly_score": float(target_lap["mean_anomaly_score"]),
-        "max_anomaly_score": float(target_lap["max_anomaly_score"]),
-        "reference_lap_uid": "",
-        "reference_found": False,
-        "reference_mode": "not_found",
-        "reference_year": "",
-        "reference_gp": "",
-        "reference_lap_number": "",
-        "reference_compound": "",
-        "reference_tyre_life": "",
-        "reference_fresh_tyre": "",
-        "reference_stint": "",
-        "reference_match_scope": "not_found",
-        "reference_match_score": "",
-        "track_reference_lap_uid": "",
-        "track_reference_scope": "not_found",
-        "comparison_plot_file": "",
-        "delta_plot_file": "",
-        "track_plot_file": "",
-    }
-
-
 def buscar_vuelta_referencia_trazado(
     target_lap: pd.Series,
     lap_scores: pd.DataFrame,

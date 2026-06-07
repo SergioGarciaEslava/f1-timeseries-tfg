@@ -193,11 +193,6 @@ def cargar_anomaly_by_lap() -> pd.DataFrame:
     return normalizar_anomaly_by_lap(laps, scores)
 
 
-def cargar_top_anomalous_samples() -> pd.DataFrame:
-    samples = _leer_parquet(config.paths.anomaly_dir / "top_anomalous_samples.parquet")
-    return normalizar_anomaly_scores(samples, cargar_thresholds())
-
-
 def cargar_model_metrics() -> pd.DataFrame:
     path = config.paths.artifacts_dir / "model_results.csv"
     if not path.exists():
@@ -235,12 +230,6 @@ def filtrar_shap_local(
         shap_local["SampleInLap"].astype(int) == int(sample_in_lap)
     )
     return shap_local.loc[mask].sort_values("rank")
-
-
-def cargar_shap_local(lap_uid: str, sample_in_lap: int) -> pd.DataFrame:
-    """Carga y filtra el SHAP local de una muestra. Recarga el parquet en cada llamada;
-    en bucles usa cargar_shap_local_completo + filtrar_shap_local."""
-    return filtrar_shap_local(cargar_shap_local_completo(), lap_uid, sample_in_lap)
 
 
 def cargar_telemetria_vuelta(

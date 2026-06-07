@@ -31,20 +31,6 @@ def seleccionar_laps_muestra(lap_ids: pd.Series, max_laps: int) -> pd.Series:
     return unique_laps.sample(max_laps, random_state=config.train.random_state)
 
 
-def muestrear_vueltas(base_data: pd.DataFrame, max_laps: int) -> pd.DataFrame:
-    """Toma una muestra aleatoria controlada de vueltas para limitar el uso de RAM.
-
-    Recibe:
-        base_data: DataFrame base sobre el que se hace el muestreo.
-        max_laps: Numero maximo de vueltas que se quiere conservar.
-
-    Devuelve:
-        Un `DataFrame` con el resultado de la operacion.
-    """
-    selected_laps = seleccionar_laps_muestra(base_data["LapUID"], max_laps)
-    return base_data[base_data["LapUID"].isin(selected_laps)].copy()
-
-
 def construir_matriz_tsfel(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     """Extrae variables TSFEL vuelta a vuelta y devuelve matriz de variables y target.
 
