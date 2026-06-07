@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import joblib
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
@@ -372,6 +373,9 @@ def puntuar_dataset_completo(
     if visual_warning_threshold is None:
         visual_warning_threshold = threshold
 
+    scaler_path = config.paths.models_dir / "linear_scaler.joblib"
+    scaler = joblib.load(scaler_path) if scaler_path.exists() else None
+
     writer = EscritorParquetPorBloques(
         ANOMALY_SCORES_FILE, target_rows=ANOMALY_SCORE_WRITE_ROWS
     )
@@ -383,7 +387,7 @@ def puntuar_dataset_completo(
             x_score, y_score, score_info = construir_entradas_puntuacion_con_contrato(
                 score_data, contrato
             )
-            y_hat_score = predecir_features_modelo(model, x_score)
+            y_hat_score = predecir_features_modelo(model, x_score, scaler=scaler)
             score_results = construir_resultados_puntuacion(
                 score_info,
                 y_score,

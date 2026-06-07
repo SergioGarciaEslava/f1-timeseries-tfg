@@ -9,6 +9,7 @@ from lightgbm import LGBMRegressor
 from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 from xgboost import XGBRegressor
 
@@ -104,11 +105,42 @@ def cargar_modelo(model_name: str):
         return None
 
 
-def predecir_features_modelo(model, features: pd.DataFrame) -> np.ndarray:
-    """Aplica el scaler guardado y genera predicciones."""
-    scaler_path = config.paths.models_dir / "linear_scaler.joblib"
-    if scaler_path.exists():
-        scaler = joblib.load(scaler_path)
+def entrenar_y_evaluar_modelo(
+    model_name: str,
+    params: dict | None,
+    x_train: pd.DataFrame,
+    y_train: pd.Series,
+    x_val: pd.DataFrame,
+    y_val: pd.Series,
+    train_rows: int | None = None,
+) -> tuple[object, StandardScaler, dict, np.ndarray]:
+    """Scale, train, predict and calculate metrics for one model."""
+    scaler = StandardScaler(copy=False)
+    x_train_sc = scaler.fit_transform(x_train)
+    x_val_sc = scaler.transform(x_val)
+    model = construir_modelo_por_nombre(
+        model_name,
+        params=params,
+        train_rows=len(x_train) if train_rows is None else train_rows,
+    )
+    model.fit(x_train_sc, y_train)
+    y_pred = np.asarray(model.predict(x_val_sc), dtype=float)
+    metrics = calcular_metricas(y_val, y_pred)
+    return model, scaler, metrics, y_pred
+
+
+def predecir_features_modelo(
+    model,
+    features: pd.DataFrame,
+    scaler=None,
+) -> np.ndarray:
+    """Aplica el scaler guardado o recibido y genera predicciones."""
+    if scaler is None:
+        scaler_path = config.paths.models_dir / "linear_scaler.joblib"
+        if scaler_path.exists():
+            scaler = joblib.load(scaler_path)
+
+    if scaler is not None:
         model_input = scaler.transform(features)
     else:
         print("Scaler no encontrado. Prediciendo sin escalar.")
