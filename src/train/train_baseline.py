@@ -12,12 +12,13 @@ import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
 from src.config import config
-from src.train.cross_validation import validar_con_group_kfold
+from src.train.cross_validation import validar_con_folds_temporales
 from src.train.data_loading import (
     FINAL_DATASET_FILE,
     SPLIT_INFO_FILE,
     cargar_metadatos_division,
     cargar_tabla_division,
+    construir_folds_temporales,
     dividir_por_vuelta,
     guardar_informacion_division,
     muestrear_vueltas_por_ano,
@@ -38,6 +39,18 @@ METRICS_CSV_FILE = config.paths.artifacts_dir / "model_results.csv"
 METRICS_JSON_FILE = config.paths.artifacts_dir / "model_results.json"
 PREDICTIONS_FILE = config.paths.artifacts_dir / "test_predictions.parquet"
 CV_RESULTS_FILE = config.paths.artifacts_dir / "cv_results.csv"
+
+
+def _validar_dataset_final_actualizado() -> None:
+    selected_file = config.paths.feature_selection_dir / "selected_tsfel_features.json"
+    if (
+        selected_file.exists()
+        and FINAL_DATASET_FILE.stat().st_mtime < selected_file.stat().st_mtime
+    ):
+        raise RuntimeError(
+            "final_dataset.parquet es anterior a selected_tsfel_features.json. "
+            "Regenera la fase 4 antes de entrenar."
+        )
 
 
 def _seleccionar_mejor_modelo(
@@ -185,6 +198,7 @@ def ejecutar_entrenamiento() -> None:
     if not FINAL_DATASET_FILE.exists():
         print(f"No existe el dataset final: {FINAL_DATASET_FILE}")
         return
+    _validar_dataset_final_actualizado()
 
     train_years = getattr(config.extract, "years", None)
     if train_years:
@@ -215,8 +229,8 @@ def ejecutar_entrenamiento() -> None:
     cv_df = pd.DataFrame()
 
     if config.train.run_cv:
-        print("Ejecutando GroupKFold CV...")
-        cv_df = validar_con_group_kfold(train_meta, training_columns)
+        print("Ejecutando CV temporal por vuelta...")
+        cv_df = validar_con_folds_temporales(train_meta, training_columns)
         if not cv_df.empty:
             cv_summary = (
                 cv_df.groupby("model")[["MAE", "RMSE", "R2"]]
@@ -245,12 +259,12 @@ def ejecutar_entrenamiento() -> None:
                 "Revisa muestrear_vueltas_por_ano y los seeds."
             )
         cv_data = cargar_tabla_division(cv_laps, training_columns)
-        groups = cv_data["LapUID"].values
-        x_cv, _, y_cv, _, _ = preparar_variables(cv_data, cv_data.head(0))
-        del cv_data
-        gc.collect()
-        best_params = ejecutar_optuna(x_cv, y_cv, groups)
-        del x_cv, y_cv, groups
+        folds = construir_folds_temporales(cv_data, config.train.cv_n_splits)
+        if folds:
+            best_params = ejecutar_optuna(cv_data, folds)
+        else:
+            print("Optuna omitido: no hay suficientes vueltas para CV temporal.")
+        del cv_data, folds
         gc.collect()
 
     train_data = cargar_tabla_division(sampled_train_laps, training_columns)

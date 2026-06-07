@@ -91,6 +91,16 @@ class TestPreprocessingContract(unittest.TestCase):
         self.assertEqual(df_reconstruido.iloc[0]["GP_Imola"], 0)
         self.assertEqual(df_reconstruido.iloc[0]["Driver_VER"], 0)
 
+    def test_codificar_categoricas_no_aprende_categorias_de_test(self):
+        train = pd.DataFrame({"Speed": [300.0], "GP": ["Spain"]})
+        test = pd.DataFrame({"Speed": [290.0], "GP": ["FutureGP"]})
+
+        enc_train, enc_test = codificar_categoricas(train, test)
+
+        self.assertEqual(enc_train.columns.tolist(), ["Speed", "GP_Spain"])
+        self.assertEqual(enc_test.columns.tolist(), ["Speed", "GP_Spain"])
+        self.assertEqual(enc_test.loc[0, "GP_Spain"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

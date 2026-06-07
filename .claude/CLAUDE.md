@@ -23,6 +23,8 @@
 - No hagas el trabajo completo si basta con guiar, acotar o hacer un cambio incremental.
 - Prefiere cambios pequenos que el usuario pueda revisar y defender.
 - Pregunta antes de reescrituras amplias, cambios metodologicos o ejecuciones caras.
+- Al pedir planificar un refactor o mejora, entrega un plan por fases y PARATE antes de implementar, salvo que se diga explicitamente "ejecuta".
+- Para cambios pequenos y deterministas (valores de config, constantes), editalos directamente y muestra el diff; no pidas al usuario que los haga.
 - Usa prosa directa, especifica y sin relleno generico.
 - Comentarios en codigo: solo cuando el PORQUÉ no es obvio (decision tecnica, restriccion oculta). Nunca repitas lo que ya dice el nombre o el codigo.
 - Actualiza `README.md` siempre que un cambio afecte al pipeline, la metodologia, los artefactos generados o los parametros de configuracion descritos en el.
@@ -62,6 +64,7 @@
 
 ## Verificacion
 
+- Antes de actuar sobre una auditoria o analisis, valida cada afirmacion contra el codigo real y marca explicitamente los falsos positivos.
 - Para cambios de logica, anade o actualiza tests enfocados en `tests/`.
 - Usa `uv run python -m unittest` para la suite actual.
 - Si una fase completa es demasiado cara, dilo y verifica unidades mas pequenas.

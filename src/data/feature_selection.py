@@ -254,12 +254,12 @@ def ejecutar_seleccion_tsfel() -> None:
         print(f"Base dataset not found: {BASE_DATASET_FILE}")
         return
 
-    lap_ids = pd.read_parquet(BASE_DATASET_FILE, columns=["LapUID"])["LapUID"]
+    lap_metadata = pd.read_parquet(BASE_DATASET_FILE, columns=["LapUID", "Year"])
     # Restringimos la seleccion a vueltas de train: usar el dataset completo aqui
     # filtraria el test set (la MI y la imputacion por mediana verian vueltas que
     # luego caen en test). split_lap_ids es determinista y comparte el train con la
     # fase de entrenamiento.
-    train_lap_ids, _ = split_lap_ids(lap_ids)
+    train_lap_ids, _ = split_lap_ids(lap_metadata)
     selected_laps = seleccionar_laps_muestra(
         pd.Series(train_lap_ids, name="LapUID"),
         max_laps=config.tsfel.selection_max_laps,

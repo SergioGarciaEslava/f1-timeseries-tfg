@@ -61,7 +61,9 @@ def construir_datos_finales_vuelta(
         selected_features=selected_features,
         feature_config=tsfel_config,
     )
-    lap_with_tsfel = lap_data_sorted.join(tsfel_data, how="left")
+    if tsfel_data.empty:
+        return pd.DataFrame()
+    lap_with_tsfel = lap_data_sorted.join(tsfel_data, how="inner")
     return normalizar_tipos_y_valores_faltantes(lap_with_tsfel)
 
 

@@ -106,7 +106,7 @@ flowchart TD
     B --> C[Phase 3: src/data/feature_selection.py]
     C --> D[Phase 4: src/data/build_final.py]
     D --> E[Phase 5: src/train/train_baseline.py]
-    E --> E1[GroupKFold CV]
+    E --> E1[Temporal CV por LapUID]
     E1 --> E2[Optuna]
     E2 --> E3[Train + test]
     E3 --> E4[Phase 6B: anomaly scoring]
@@ -141,13 +141,13 @@ flowchart TD
 Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventanas, criterios de limpieza o política de selección de features.
 
 - `src/train/data_loading.py`
-  - Divide train/test por `LapUID`.
+  - Divide train/test cronológicamente por `LapUID`.
   - Carga solo vueltas y columnas necesarias desde `final_dataset.parquet`.
   - Selecciona columnas de entrenamiento y recorta TSFEL según el ranking guardado.
 
 - `src/train/preprocessing.py`
   - Aplica downcast de tipos para reducir memoria.
-  - Codifica categóricas con OHE alineado entre train y test.
+  - Codifica categóricas con OHE aprendido solo desde train.
 
 - `src/train/models.py`
   - Construye modelos baseline y modelos optimizables.
@@ -155,11 +155,11 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
   - Carga modelos guardados y aplica predicción con el scaler persistido.
 
 - `src/train/cross_validation.py`
-  - Ejecuta GroupKFold con grupos por vuelta.
+  - Ejecuta folds temporales expansivos agrupados por vuelta.
 
 - `src/train/hyperparameter_search.py`
   - Define `espacio_busqueda(trial, model_name)`.
-  - Ejecuta Optuna con GroupKFold y guarda mejores parámetros y trials.
+  - Ejecuta Optuna con los mismos folds temporales y guarda mejores parámetros y trials.
 
 - `src/train/train_baseline.py`
   - Orquesta split, CV, Optuna, entrenamiento final y evaluación en test.
@@ -303,7 +303,7 @@ optuna.n_trials
 optuna.timeout_per_model
 ```
 
-`hyperparameter_search.py` define los rangos y crea los estudios Optuna. Evalúa con GroupKFold y guarda:
+`hyperparameter_search.py` define los rangos y crea los estudios Optuna. Evalúa con folds temporales por vuelta y guarda:
 
 - `data/artifacts/optuna_best_params.json`
 - `data/artifacts/optuna_trials.csv`
@@ -477,16 +477,16 @@ Este modo afecta a extracción y construcción de datasets. No reconstruye artef
 `train_baseline.py` sigue este orden:
 
 1. lee `data/processed/final_dataset.parquet`;
-2. calcula split train/test por `LapUID`;
+2. calcula split train/test cronológico por `LapUID`;
 3. muestrea vueltas completas si `train_max_rows`, `test_max_rows` o `cv_max_rows` lo requieren;
 4. guarda `train_test_laps.json`;
-5. ejecuta GroupKFold si `train.run_cv=True`;
+5. ejecuta CV temporal por vuelta si `train.run_cv=True`;
 6. ejecuta Optuna si `train.run_optuna=True`;
 7. carga train/test ya recortados;
 8. prepara features, target y metadatos;
 9. entrena todos los modelos configurados en código;
 10. evalúa en test y guarda métricas/predicciones/modelos;
-11. selecciona el mejor modelo por RMSE medio de GroupKFold (o RMSE de test como fallback si `run_cv=False`);
+11. selecciona el mejor modelo por RMSE medio de CV temporal (o RMSE de test como fallback si `run_cv=False`);
 12. opcionalmente ejecuta scoring de anomalías si `train.run_anomaly_detection=True`.
 
 Para regenerar anomalías sin reentrenar, activar:
@@ -603,6 +603,7 @@ La app consume los artefactos exportados a `frontend/public/data/`. Si falta SHA
 - TSFEL se calcula por vuelta y puede usar solo features seleccionadas cuando existe `selected_tsfel_features.json`.
 - El entrenamiento no carga el dataset final completo.
 - CV, train y test pueden limitar filas seleccionando vueltas completas.
+- El split y la CV evitan entrenar contra vueltas cronológicamente posteriores a su validación.
 - `detect_anomalies.py` puntúa por lotes y escribe resultados de forma incremental.
 - `inspect_anomalies.py` no carga todo el parquet final para dibujar unas pocas vueltas.
 
@@ -629,7 +630,7 @@ Estas medidas no hacen barato el pipeline completo. Hacen que sea ejecutable en 
 - SHAP explica contribuciones al output del modelo, no causalidad física.
 - `shap_local.parquet` solo cubre las top anomalías configuradas, no todas las muestras.
 - El resultado depende del modelo y del subconjunto de vueltas usado para entrenar.
-- La validación sigue agrupada por vuelta (`LapUID`), pero el split usa `train_test_split(shuffle=True)`: vueltas de 2025 pueden quedar en train y vueltas de 2021 en test. No simula "predecir carreras futuras a partir de pasadas", solo "predecir vueltas no vistas". Una separación temporal estricta queda como mejora futura.
+- La validación se agrupa por vuelta (`LapUID`) y usa cortes temporales. Sigue siendo una validación offline sobre datos históricos, no una simulación completa de producción en directo.
 - La inspección visual depende de encontrar una vuelta de referencia razonable.
 - El umbral de anomalía es global: se calcula como cuantil 0.99 sobre los residuos de train sin diferenciar contexto. En zonas de baja velocidad el error absoluto es naturalmente menor, así que el threshold único sobre-flaggea anomalías en secciones complejas (curvas, frenadas) e infra-flaggealas en secciones simples (rectas largas).
 
