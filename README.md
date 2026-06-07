@@ -34,7 +34,7 @@ Construir un pipeline reproducible que:
   - mutual information para ordenar candidatas por relevancia con el target,
   - correlación como guardia de redundancia dentro del bucle greedy.
 - La alineación entre TSFEL y target se hace por posición temporal dentro de la vuelta tras ordenar por `SampleInLap`, no por etiquetas heredadas del índice pandas.
-- Split train/test por **vuelta completa (`LapUID`)**, no por filas.
+- Split train/test **cronológico** por vuelta completa (`LapUID`), no por filas.
 - Modelos baseline mínimos:
   - Linear Regression,
   - Decision Tree Regressor,
@@ -61,19 +61,22 @@ f1-timeseries-tfg/
 │   └── index.html
 ├── src/
 │   ├── utils.py
+│   ├── config/
+│   │   ├── config.py
+│   │   └── rosters.py
 │   ├── export/
 │   │   ├── data.py
 │   │   ├── export_react.py
 │   │   └── __init__.py
 │   ├── data/
 │   │   ├── extraction.py
-│   │   ├── build_base.py
+│   │   ├── build_base_dataset.py
 │   │   ├── feature_selection.py
-│   │   ├── build_final.py
+│   │   ├── build_final_dataset.py
 │   │   ├── features.py
 │   │   ├── cleaning.py
-│   │   ├── laps.py
 │   │   ├── parquet_io.py
+│   │   ├── splitting.py
 │   │   └── _summary.py
 │   └── train/
 │       ├── data_loading.py
@@ -102,9 +105,9 @@ f1-timeseries-tfg/
 
 ```mermaid
 flowchart TD
-    A[Phase 1: src/data/extraction.py] --> B[Phase 2: src/data/build_base.py]
+    A[Phase 1: src/data/extraction.py] --> B[Phase 2: src/data/build_base_dataset.py]
     B --> C[Phase 3: src/data/feature_selection.py]
-    C --> D[Phase 4: src/data/build_final.py]
+    C --> D[Phase 4: src/data/build_final_dataset.py]
     D --> E[Phase 5: src/train/train_baseline.py]
     E --> E1[Temporal CV por LapUID]
     E1 --> E2[Optuna]
@@ -128,10 +131,11 @@ flowchart TD
 | `extraction.py` | Fase 1. Carga sesiones FastF1, resamplea telemetría a 1 Hz y persiste raw parquet por piloto. |
 | `cleaning.py` | Normalización de tipos/valores faltantes, reglas de vuelta limpia (`es_vuelta_limpia`) y merge meteorológico. |
 | `features.py` | Target (`y_delta_d_1s`), variables físicas, rolling y extracción TSFEL. |
-| `build_base.py` | Fase 2. Construye el dataset base (target + físicas + rolling) por bloques. |
+| `build_base_dataset.py` | Fase 2. Construye el dataset base (target + físicas + rolling) por bloques. |
 | `feature_selection.py` | Fase 3. Selecciona variables TSFEL con mutual information + filtro de correlación. |
-| `build_final.py` | Fase 4. Aplica TSFEL al dataset base y persiste el dataset final. |
+| `build_final_dataset.py` | Fase 4. Aplica TSFEL al dataset base y persiste el dataset final. |
 | `parquet_io.py` | Escritura/lectura incremental de parquet por bloques de vuelta. |
+| `splitting.py` | Split cronológico train/test por vueltas completas (`LapUID`). |
 | `_summary.py` | Helper para escribir JSONs de resumen con `meta` (`flow_version`, timestamp y snapshot de config). |
 
 ### `flow_version`
@@ -155,11 +159,11 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
   - Carga modelos guardados y aplica predicción con el scaler persistido.
 
 - `src/train/cross_validation.py`
-  - Ejecuta folds temporales expansivos agrupados por vuelta.
+  - Ejecuta folds temporales expansivos agrupados por vuelta. No usa `GroupKFold`.
 
 - `src/train/hyperparameter_search.py`
   - Define `espacio_busqueda(trial, model_name)`.
-  - Ejecuta Optuna con los mismos folds temporales y guarda mejores parámetros y trials.
+  - Ejecuta Optuna con los mismos folds temporales expansivos y guarda mejores parámetros y trials.
 
 - `src/train/train_baseline.py`
   - Orquesta split, CV, Optuna, entrenamiento final y evaluación en test.
@@ -199,7 +203,7 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
 
 ## Configuración
 
-Toda la configuración vive en `src/config.py`.
+Toda la configuración vive en `src/config/config.py` y se expone como `config` desde `src.config`.
 
 ### Rutas
 
@@ -409,7 +413,7 @@ Instala o sincroniza dependencias:
 uv sync
 ```
 
-Ejecuta el pipeline con los flags activos en `src/config.py`:
+Ejecuta el pipeline con los flags activos en `src/config/config.py`:
 
 ```bash
 uv run python main.py
@@ -465,7 +469,7 @@ train.run_anomaly_detection = False
 
 ## Modo PRUEBA y modo COMPLETO
 
-En `src/config.py`, `extract.run_mode` controla el alcance de extracción:
+En `src/config/config.py`, `extract.run_mode` controla el alcance de extracción:
 
 - `extract.run_mode = "PRUEBA"` usa pocos GPs por año y limita vueltas por piloto.
 - `extract.run_mode = "COMPLETO"` usa todos los GPs y pilotos configurados.
@@ -480,13 +484,13 @@ Este modo afecta a extracción y construcción de datasets. No reconstruye artef
 2. calcula split train/test cronológico por `LapUID`;
 3. muestrea vueltas completas si `train_max_rows`, `test_max_rows` o `cv_max_rows` lo requieren;
 4. guarda `train_test_laps.json`;
-5. ejecuta CV temporal por vuelta si `train.run_cv=True`;
-6. ejecuta Optuna si `train.run_optuna=True`;
+5. ejecuta CV temporal expansiva por vuelta si `train.run_cv=True`;
+6. ejecuta Optuna sobre esos mismos folds temporales si `train.run_optuna=True`;
 7. carga train/test ya recortados;
 8. prepara features, target y metadatos;
 9. entrena todos los modelos configurados en código;
 10. evalúa en test y guarda métricas/predicciones/modelos;
-11. selecciona el mejor modelo por RMSE medio de CV temporal (o RMSE de test como fallback si `run_cv=False`);
+11. selecciona el mejor modelo por RMSE medio de Optuna o CV temporal (o RMSE de test como fallback si `run_cv=False`);
 12. opcionalmente ejecuta scoring de anomalías si `train.run_anomaly_detection=True`.
 
 Para regenerar anomalías sin reentrenar, activar:
@@ -598,12 +602,12 @@ La app consume los artefactos exportados a `frontend/public/data/`. Si falta SHA
 
 ## Problemas de memoria resueltos
 
-- `build_base.py` y `build_final.py` escriben datasets grandes de forma incremental.
+- `build_base_dataset.py` y `build_final_dataset.py` escriben datasets grandes de forma incremental.
 - La fase final usa fichero temporal y promoción al terminar para no dejar parquets corruptos.
 - TSFEL se calcula por vuelta y puede usar solo features seleccionadas cuando existe `selected_tsfel_features.json`.
 - El entrenamiento no carga el dataset final completo.
 - CV, train y test pueden limitar filas seleccionando vueltas completas.
-- El split y la CV evitan entrenar contra vueltas cronológicamente posteriores a su validación.
+- El split y la CV evitan entrenar contra vueltas cronológicamente posteriores a su test o validación.
 - `detect_anomalies.py` puntúa por lotes y escribe resultados de forma incremental.
 - `inspect_anomalies.py` no carga todo el parquet final para dibujar unas pocas vueltas.
 
@@ -630,14 +634,14 @@ Estas medidas no hacen barato el pipeline completo. Hacen que sea ejecutable en 
 - SHAP explica contribuciones al output del modelo, no causalidad física.
 - `shap_local.parquet` solo cubre las top anomalías configuradas, no todas las muestras.
 - El resultado depende del modelo y del subconjunto de vueltas usado para entrenar.
-- La validación se agrupa por vuelta (`LapUID`) y usa cortes temporales. Sigue siendo una validación offline sobre datos históricos, no una simulación completa de producción en directo.
+- La validación se agrupa por vuelta (`LapUID`) y usa cortes temporales expansivos. Sigue siendo una validación offline sobre datos históricos, no una simulación completa de producción en directo.
 - La inspección visual depende de encontrar una vuelta de referencia razonable.
 - El umbral de anomalía es global: se calcula como cuantil 0.99 sobre los residuos de train sin diferenciar contexto. En zonas de baja velocidad el error absoluto es naturalmente menor, así que el threshold único sobre-flaggea anomalías en secciones complejas (curvas, frenadas) e infra-flaggealas en secciones simples (rectas largas).
 
 ## Siguientes pasos
 
 1. Comparar rendimiento por circuito, piloto y temporada.
-2. Añadir una validación temporal más estricta por año o GP.
+2. Añadir una validación externa por año o GP completo.
 3. Revisar estabilidad de Optuna con más trials cuando el dataset final esté cerrado.
 4. Calibrar `anomaly.threshold_quantile` con casos inspeccionados.
 5. Añadir etiquetas débiles de anomalía si se define una regla defendible.
