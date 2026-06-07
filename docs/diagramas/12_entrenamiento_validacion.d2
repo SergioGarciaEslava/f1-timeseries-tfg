@@ -1,0 +1,67 @@
+# Compilar con: d2 --layout elk 12_entrenamiento_validacion.d2 12_entrenamiento_validacion.svg
+direction: down
+
+classes: {
+  dato: {
+    shape: page
+    style: { fill: "#E8E8E8"; stroke: "#7A7A7A"; stroke-width: 2; font-color: "#1F1F1F" }
+  }
+  proceso: {
+    shape: rectangle
+    style: { fill: "#FFF1C7"; stroke: "#D49B23"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  modelo: {
+    shape: rectangle
+    style: { fill: "#DFF0D8"; stroke: "#79A66E"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  test: {
+    shape: rectangle
+    style: { fill: "#F7CFCF"; stroke: "#B85B5B"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  grupo: {
+    style: { fill: "#FAFAFA"; stroke: "#B5B5B5"; stroke-width: 1; font-color: "#1F1F1F"; border-radius: 12 }
+  }
+}
+
+final: "final_dataset.parquet" { class: dato }
+split: "Split cronologico por LapUID" { class: proceso }
+
+train: "Conjunto train" {
+  class: grupo
+  cv: "Folds temporales por vuelta" { class: proceso }
+  optuna: "Optuna dentro de train" { class: proceso }
+  fit: "Entrenamiento final" { class: modelo }
+  cv -> optuna: "RMSE por fold"
+  optuna -> fit: "mejores parametros"
+}
+
+holdout: "Conjunto test reservado" {
+  class: grupo
+  eval: "Evaluacion final" { class: test }
+}
+
+seleccion: "Seleccion del modelo activo" {
+  class: grupo
+  criterio: "Prioridad: Optuna CV -> CV manual -> fallback test" { class: proceso }
+  activo: "best_model_name" { class: modelo }
+  criterio -> activo
+}
+
+artefactos: "Artefactos de entrenamiento" {
+  class: grupo
+  modelos: "models/*.joblib" { class: dato }
+  metrics: "model_results.csv" { class: dato }
+  metadata: "model_metadata.json" { class: dato }
+  cv_results: "cv_results.csv / optuna_trials.csv" { class: dato }
+}
+
+final -> split
+split -> train.cv: "vueltas train"
+split -> holdout.eval: "vueltas test"
+train.fit -> holdout.eval
+train.cv -> seleccion.criterio
+holdout.eval -> seleccion.criterio: "solo fallback"
+seleccion.activo -> artefactos.modelos
+seleccion.activo -> artefactos.metadata
+holdout.eval -> artefactos.metrics
+train.cv -> artefactos.cv_results

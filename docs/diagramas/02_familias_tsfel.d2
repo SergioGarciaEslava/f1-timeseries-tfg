@@ -1,0 +1,66 @@
+# Compilar con: d2 --layout elk 02_familias_tsfel.d2 02_familias_tsfel.svg
+direction: down
+
+classes: {
+  proceso: {
+    shape: rectangle
+    style: { fill: "#E4EEFF"; stroke: "#2F6FED"; stroke-width: 2; font-color: "#13294B"; border-radius: 10; shadow: true }
+  }
+  dato: {
+    shape: cylinder
+    style: { fill: "#FFF3D6"; stroke: "#D9930B"; stroke-width: 2; font-color: "#5A3B00"; shadow: true }
+  }
+  artefacto: {
+    shape: page
+    style: { fill: "#FFF3D6"; stroke: "#D9930B"; stroke-width: 2; font-color: "#5A3B00"; shadow: true }
+  }
+  componente: {
+    shape: rectangle
+    style: { fill: "#D8F3EA"; stroke: "#15A37F"; stroke-width: 2; font-color: "#0B4738"; border-radius: 10; shadow: true }
+  }
+  externo: {
+    shape: rectangle
+    style: { fill: "#EFE3FF"; stroke: "#8B5CF6"; stroke-width: 2; font-color: "#3F1D70"; border-radius: 10; shadow: true }
+  }
+  actor: {
+    shape: person
+    style: { fill: "#E9ECF2"; stroke: "#566072"; stroke-width: 2; font-color: "#2A3142"; shadow: true }
+  }
+  uso: {
+    shape: oval
+    style: { fill: "#D8F3EA"; stroke: "#15A37F"; stroke-width: 2; font-color: "#0B4738"; shadow: true }
+  }
+  destacado: {
+    shape: rectangle
+    style: { fill: "#FFE0E0"; stroke: "#E0544E"; stroke-width: 2; font-color: "#6E1714"; border-radius: 10; shadow: true }
+  }
+  grupo: {
+    style: { fill: "#F7F9FC"; stroke: "#AEB8C7"; stroke-width: 2; font-color: "#2A3142"; border-radius: 12 }
+  }
+}
+
+senales: Señales de entrada {
+  class: grupo
+  speed: Speed { class: dato }
+  throttle: Throttle { class: dato }
+  rpm: RPM { class: dato }
+  accel: Acceleration { class: dato }
+  angle: AngleChange { class: dato }
+}
+
+tsfel: TSFEL { class: proceso }
+
+familias: Familias TSFEL consideradas {
+  class: grupo
+  estadistico: statistical (usado) { class: destacado }
+  temporal: temporal (no usado) { class: proceso }
+  espectral: spectral (no usado) { class: proceso }
+}
+
+salida: Features TSFEL seleccionadas { class: artefacto }
+
+senales -> tsfel
+tsfel -> familias.estadistico: única usada
+tsfel -> familias.temporal: descartada
+tsfel -> familias.espectral: descartada
+familias.estadistico -> salida

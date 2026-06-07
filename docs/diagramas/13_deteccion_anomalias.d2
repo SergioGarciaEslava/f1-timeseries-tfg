@@ -1,0 +1,62 @@
+# Compilar con: d2 --layout elk 13_deteccion_anomalias.d2 13_deteccion_anomalias.svg
+direction: right
+
+classes: {
+  proceso: {
+    shape: rectangle
+    style: { fill: "#E4EEFF"; stroke: "#2F6FED"; stroke-width: 2; font-color: "#13294B"; border-radius: 10; shadow: true }
+  }
+  dato: {
+    shape: cylinder
+    style: { fill: "#FFF3D6"; stroke: "#D9930B"; stroke-width: 2; font-color: "#5A3B00"; shadow: true }
+  }
+  artefacto: {
+    shape: page
+    style: { fill: "#FFF3D6"; stroke: "#D9930B"; stroke-width: 2; font-color: "#5A3B00"; shadow: true }
+  }
+  componente: {
+    shape: rectangle
+    style: { fill: "#D8F3EA"; stroke: "#15A37F"; stroke-width: 2; font-color: "#0B4738"; border-radius: 10; shadow: true }
+  }
+  externo: {
+    shape: rectangle
+    style: { fill: "#EFE3FF"; stroke: "#8B5CF6"; stroke-width: 2; font-color: "#3F1D70"; border-radius: 10; shadow: true }
+  }
+  actor: {
+    shape: person
+    style: { fill: "#E9ECF2"; stroke: "#566072"; stroke-width: 2; font-color: "#2A3142"; shadow: true }
+  }
+  uso: {
+    shape: oval
+    style: { fill: "#D8F3EA"; stroke: "#15A37F"; stroke-width: 2; font-color: "#0B4738"; shadow: true }
+  }
+  destacado: {
+    shape: rectangle
+    style: { fill: "#FFE0E0"; stroke: "#E0544E"; stroke-width: 2; font-color: "#6E1714"; border-radius: 10; shadow: true }
+  }
+  grupo: {
+    style: { fill: "#F7F9FC"; stroke: "#AEB8C7"; stroke-width: 2; font-color: "#2A3142"; border-radius: 12 }
+  }
+}
+
+modelo: Mejor modelo { class: proceso }
+prediccion: Predicción y_hat { class: proceso }
+residuo: prediction_error = y_hat - y_true { class: proceso }
+score: anomaly_score = abs(prediction_error) { class: proceso }
+
+train_err: Errores absolutos (train) { class: dato }
+umbrales: Umbrales q95 / q99 { class: destacado }
+severidad: Severidad {
+  class: grupo
+  normal: normal { class: proceso }
+  warning: warning (q=0.95) { class: destacado }
+  high: high (q=0.99) { class: destacado }
+}
+
+artefactos: anomaly_scores.parquet { class: artefacto }
+
+modelo -> prediccion -> residuo -> score
+train_err -> umbrales: cuantiles
+score -> severidad: clasifica
+umbrales -> severidad: límites
+severidad -> artefactos

@@ -1,0 +1,36 @@
+# Compilar con: d2 --layout elk 01_vista_global.d2 01_vista_global.svg
+direction: right
+
+classes: {
+  fuente: {
+    shape: rectangle
+    style: { fill: "#F2DDF2"; stroke: "#9A73A8"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  proceso: {
+    shape: rectangle
+    style: { fill: "#FFF1C7"; stroke: "#D49B23"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  modulo: {
+    shape: rectangle
+    style: { fill: "#DFF0D8"; stroke: "#79A66E"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  artefacto: {
+    shape: cylinder
+    style: { fill: "#E8E8E8"; stroke: "#7A7A7A"; stroke-width: 2; font-color: "#1F1F1F" }
+  }
+  actor: {
+    shape: person
+    style: { fill: "#DCEBFF"; stroke: "#6F91C9"; stroke-width: 2; font-color: "#1F1F1F" }
+  }
+}
+
+fastf1: "FastF1\ntelemetria + clima" { class: fuente }
+pipeline: "Pipeline offline\nPython" { class: proceso }
+artefactos: "Artefactos\nparquet + joblib + JSON" { class: artefacto }
+dashboard: "Dashboard\nReact" { class: modulo }
+usuario: "Usuario\nevaluador" { class: actor }
+
+fastf1 -> pipeline: "extraccion 1 Hz"
+pipeline -> artefactos: "genera resultados"
+artefactos -> dashboard: "fetch estatico"
+dashboard -> usuario: "visualiza anomalias"
