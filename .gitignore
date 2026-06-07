@@ -220,5 +220,5 @@ node_modules/
 # Local one-shot debug scripts and LLM context dumps
 repomix-output.xml
 TFG.zip
-fix_*.py
-test_*.py
+/fix_*.py
+/test_*.py
