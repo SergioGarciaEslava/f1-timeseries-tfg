@@ -16,7 +16,7 @@ from src.data.features import (
     anadir_variables_fisicas,
     anadir_variables_ventana_movil,
 )
-from src.data.parquet_io import _EscritorParquetPorBloques
+from src.data.parquet_io import EscritorParquetPorBloques
 from src.utils import imprimir_fase, listar_archivos_parquet
 
 BASE_DATASET_FILE = config.paths.interim_data_dir / "base_dataset.parquet"
@@ -47,7 +47,7 @@ def construir_datos_base_vuelta(lap_data: pd.DataFrame) -> pd.DataFrame:
 
 
 def procesar_archivo_raw(
-    raw_file: Path, writer: _EscritorParquetPorBloques
+    raw_file: Path, writer: EscritorParquetPorBloques
 ) -> tuple[int, int, int]:
     """Procesa un parquet raw y escribe las vueltas validas en el writer."""
     processed_laps = 0
@@ -91,7 +91,7 @@ def construir_dataset_base() -> Path | None:
         print(f"No se encontraron parquet raw en {config.paths.raw_data_dir}")
         return None
 
-    writer = _EscritorParquetPorBloques(BASE_DATASET_FILE)
+    writer = EscritorParquetPorBloques(BASE_DATASET_FILE)
     total_processed_laps = 0
     total_skipped_target_nan = 0
     total_skipped_exception = 0

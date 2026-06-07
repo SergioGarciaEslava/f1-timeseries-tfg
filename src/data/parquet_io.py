@@ -14,7 +14,7 @@ PARQUET_READ_BATCH_ROWS = 50_000
 PARQUET_WRITE_BATCH_ROWS = 25_000
 
 
-class _EscritorParquetPorBloques:
+class EscritorParquetPorBloques:
     """Escribe parquet por bloques para no retener todo el dataset en memoria."""
 
     def __init__(self, output_file: Path, target_rows: int = PARQUET_WRITE_BATCH_ROWS):
@@ -141,7 +141,7 @@ def _combinar_partes_vuelta(lap_parts: list[pd.DataFrame]) -> pd.DataFrame:
     return pd.concat(lap_parts, ignore_index=True)
 
 
-def _iterar_vueltas_desde_parquet(parquet_file: Path):
+def iterar_vueltas_desde_parquet(parquet_file: Path):
     """Devuelve vueltas completas aunque el parquet se lea por lotes.
 
     Recibe:

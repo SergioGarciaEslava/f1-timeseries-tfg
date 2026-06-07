@@ -17,8 +17,8 @@ from src.data._summary import escribir_resumen
 from src.data.cleaning import normalizar_tipos_y_valores_faltantes
 from src.data.features import extraer_variables_tsfel_por_vuelta
 from src.data.parquet_io import (
-    _EscritorParquetPorBloques,
-    _iterar_vueltas_desde_parquet,
+    EscritorParquetPorBloques,
+    iterar_vueltas_desde_parquet,
 )
 from src.utils import imprimir_fase
 
@@ -274,7 +274,7 @@ def _iterar_chunks_vueltas_desde_parquet(
     chunk_lap_uids: list[str] = []
     chunk_lap_data: list[pd.DataFrame] = []
 
-    for lap_uid, lap_data in _iterar_vueltas_desde_parquet(parquet_file):
+    for lap_uid, lap_data in iterar_vueltas_desde_parquet(parquet_file):
         chunk_lap_uids.append(lap_uid)
         chunk_lap_data.append(lap_data)
 
@@ -302,12 +302,12 @@ def _procesar_secuencial(
 ) -> int:
     """Procesa todas las vueltas secuencialmente (fallback para pocas vueltas)."""
     tsfel_config = tsfel.get_features_by_domain("statistical")
-    writer = _EscritorParquetPorBloques(FINAL_DATASET_FILE)
+    writer = EscritorParquetPorBloques(FINAL_DATASET_FILE)
     processed_laps = 0
 
     try:
         for lap_index, (lap_uid, lap_data) in enumerate(
-            _iterar_vueltas_desde_parquet(BASE_DATASET_FILE), start=1
+            iterar_vueltas_desde_parquet(BASE_DATASET_FILE), start=1
         ):
             try:
                 final_lap_data = construir_datos_finales_vuelta(
@@ -342,7 +342,7 @@ def _procesar_chunk(
     tsfel_config: dict,
 ) -> tuple[str, int]:
     """Worker: procesa un chunk de vueltas y escribe a parquet temporal."""
-    writer = _EscritorParquetPorBloques(Path(output_file))
+    writer = EscritorParquetPorBloques(Path(output_file))
     n_laps = 0
 
     if lap_data.empty:

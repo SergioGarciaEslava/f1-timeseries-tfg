@@ -12,7 +12,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from src.config import config
-from src.data.parquet_io import _EscritorParquetPorBloques
+from src.data.parquet_io import EscritorParquetPorBloques
 from src.train.artifact_paths import (
     ANOMALY_SCORES_FILE,
     DRIVER_SUMMARY_FILE,
@@ -372,7 +372,7 @@ def puntuar_dataset_completo(
     if visual_warning_threshold is None:
         visual_warning_threshold = threshold
 
-    writer = _EscritorParquetPorBloques(
+    writer = EscritorParquetPorBloques(
         ANOMALY_SCORES_FILE, target_rows=ANOMALY_SCORE_WRITE_ROWS
     )
     summary = _ResumenPuntuacionAnomalias()
