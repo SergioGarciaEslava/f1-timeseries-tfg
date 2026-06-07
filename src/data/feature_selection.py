@@ -12,7 +12,7 @@ from sklearn.feature_selection import mutual_info_regression
 from src.config import config
 from src.data._summary import escribir_resumen
 from src.data.features import extraer_variables_tsfel_por_vuelta
-from src.train.data_loading import split_lap_ids
+from src.data.splitting import split_lap_ids
 from src.utils import imprimir_fase
 
 BASE_DATASET_FILE = config.paths.interim_data_dir / "base_dataset.parquet"
