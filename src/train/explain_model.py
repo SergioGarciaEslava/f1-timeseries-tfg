@@ -10,8 +10,8 @@ import pandas as pd
 import shap
 
 from src.config import config
+from src.train.artifact_paths import FINAL_DATASET_FILE
 from src.train.data_loading import (
-    FINAL_DATASET_FILE,
     cargar_metadatos_division,
     cargar_tabla_division,
     dividir_por_vuelta,

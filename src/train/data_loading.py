@@ -9,14 +9,13 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from src.config import config
+from src.train.artifact_paths import FINAL_DATASET_FILE, SPLIT_INFO_FILE
 from src.train.preprocessing import DROP_COLUMNS, normalizar_tabla
 
-FINAL_DATASET_FILE = config.paths.processed_data_dir / "final_dataset.parquet"
 SELECTED_TSFEL_FILE = (
     config.paths.feature_selection_dir / "selected_tsfel_features.json"
 )
 TSFEL_RANKING_FILE = config.paths.feature_selection_dir / "tsfel_feature_ranking.csv"
-SPLIT_INFO_FILE = config.paths.artifacts_dir / "train_test_laps.json"
 
 TRAIN_TSFEL_MAX_FEATURES = config.tsfel.max_features
 

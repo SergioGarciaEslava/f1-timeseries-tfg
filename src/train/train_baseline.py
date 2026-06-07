@@ -12,10 +12,16 @@ import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
 from src.config import config
+from src.train.artifact_paths import (
+    CV_RESULTS_FILE,
+    FINAL_DATASET_FILE,
+    METRICS_CSV_FILE,
+    METRICS_JSON_FILE,
+    PREDICTIONS_FILE,
+    SPLIT_INFO_FILE,
+)
 from src.train.cross_validation import validar_con_folds_temporales
 from src.train.data_loading import (
-    FINAL_DATASET_FILE,
-    SPLIT_INFO_FILE,
     cargar_metadatos_division,
     cargar_tabla_division,
     construir_folds_temporales,
@@ -34,11 +40,6 @@ from src.train.models import (
 )
 from src.train.preprocessing import preparar_variables, construir_contrato_features
 from src.utils import asegurar_directorios, imprimir_fase
-
-METRICS_CSV_FILE = config.paths.artifacts_dir / "model_results.csv"
-METRICS_JSON_FILE = config.paths.artifacts_dir / "model_results.json"
-PREDICTIONS_FILE = config.paths.artifacts_dir / "test_predictions.parquet"
-CV_RESULTS_FILE = config.paths.artifacts_dir / "cv_results.csv"
 
 
 def _validar_dataset_final_actualizado() -> None:

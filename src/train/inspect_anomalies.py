@@ -8,14 +8,17 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from src.config import config
+from src.train.artifact_paths import (
+    ANOMALY_SCORES_FILE,
+    FINAL_DATASET_FILE,
+    LAP_SUMMARY_FILE,
+)
 from src.utils import asegurar_directorios, imprimir_fase, crear_nombre_seguro
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-FINAL_DATASET_FILE = config.paths.processed_data_dir / "final_dataset.parquet"
-ANOMALY_SCORES_FILE = config.paths.anomaly_dir / "anomaly_scores.parquet"
-ANOMALY_BY_LAP_FILE = config.paths.anomaly_dir / "anomaly_by_lap.parquet"
+ANOMALY_BY_LAP_FILE = LAP_SUMMARY_FILE
 INSPECTION_SUMMARY_FILE = config.paths.anomaly_dir / "inspected_anomalies_summary.csv"
 ANOMALY_PLOTS_OUTPUT_DIR = config.paths.anomaly_dir / "plots"
 TELEMETRY_COLUMNS = [
@@ -232,13 +235,19 @@ def seleccionar_vueltas_anomalas_principales(
         Un `DataFrame` con el resultado de la operacion.
     """
     if "max_severity" in anomaly_by_lap.columns:
-        ranking = anomaly_by_lap.assign(
-            _severity_rank=anomaly_by_lap["max_severity"].map({"normal": 0, "warning": 1, "high": 2}).fillna(0)
-        ).sort_values(
-            ["_severity_rank", "max_anomaly_score"],
-            ascending=[False, False],
-            kind="mergesort",
-        ).reset_index(drop=True)
+        ranking = (
+            anomaly_by_lap.assign(
+                _severity_rank=anomaly_by_lap["max_severity"]
+                .map({"normal": 0, "warning": 1, "high": 2})
+                .fillna(0)
+            )
+            .sort_values(
+                ["_severity_rank", "max_anomaly_score"],
+                ascending=[False, False],
+                kind="mergesort",
+            )
+            .reset_index(drop=True)
+        )
     else:
         ranking = anomaly_by_lap.sort_values(
             "max_anomaly_score",
