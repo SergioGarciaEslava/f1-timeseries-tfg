@@ -36,7 +36,8 @@ MANIFEST
 
 .claude
 OPENCODE.md
-
+.agents/
+docs/
 # Installer logs
 pip-log.txt
 pip-delete-this-directory.txt
