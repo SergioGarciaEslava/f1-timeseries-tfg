@@ -15,7 +15,8 @@ Lista de preguntas que un tribunal puede hacerte sobre el pipeline. No es un lib
 ### 1.2 ¿Cómo se hace el remuestreo?
 - FastF1 expone `resample_channels(rule="1000ms")`. Internamente interpola los canales continuos sobre la rejilla de tiempo regular.
 - Las posiciones `X` e `Y` se interpolan numéricamente porque pueden venir con NaN tras el resample.
-- Los canales discretos (`Brake`, `DRS`, `nGear`) se rellenan con `ffill` + `bfill` y se castean a entero — no se interpolan linealmente porque eso generaría valores no representables (un gear "2.7" no existe).
+- Los canales discretos (`Brake`, `DRS`, `nGear`) se rellenan sin mirar al futuro: primero se propaga el último valor conocido cuando aplica y después los huecos restantes se llevan a `0`.
+- `bfill` no debe usarse en canales discretos de telemetría porque trae información futura dentro de la vuelta.
 
 ### 1.3 ¿Qué problema mitiga `merge_asof(direction="backward")` para el clima?
 - El clima se reporta a frecuencia distinta de la telemetría. `merge_asof backward` asocia a cada fila la **última muestra meteorológica anterior**.

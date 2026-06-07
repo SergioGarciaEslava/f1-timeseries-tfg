@@ -261,7 +261,7 @@ Areas **no cubiertas** por tests:
 - `explain_model.py`: solo cubre el formato SHAP, no el flujo completo
 - `evaluate_models.py`: sin tests
 - `hyperparameter_search.py`: sin tests
-- `inspect_anomalies.py`: sin tests
+- `inspect_anomalies.py`: tiene cobertura parcial en `tests/test_inspect_anomalies_reference.py`; faltan tests de plots, carga incremental y casos sin referencia.
 
 ---
 
