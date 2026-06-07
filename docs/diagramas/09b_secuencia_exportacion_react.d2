@@ -1,0 +1,27 @@
+# Compilar con: d2 --layout elk 09b_secuencia_exportacion_react.d2 09b_secuencia_exportacion_react.svg
+shape: sequence_diagram
+
+dev: Desarrollador {
+  style: { fill: "#DCEBFF"; stroke: "#6F91C9"; stroke-width: 2 }
+}
+exportador: "export_react.py" {
+  style: { fill: "#FFF1C7"; stroke: "#D49B23"; stroke-width: 2 }
+}
+ml: "Artefactos ML" {
+  style: { fill: "#DFF0D8"; stroke: "#79A66E"; stroke-width: 2 }
+}
+public_data: "frontend/public/data" {
+  style: { fill: "#E8E8E8"; stroke: "#7A7A7A"; stroke-width: 2 }
+}
+react: "Frontend React" {
+  style: { fill: "#F2DDF2"; stroke: "#9A73A8"; stroke-width: 2 }
+}
+
+dev -> exportador: "Ejecuta fase de exportacion"
+exportador -> ml: "Lee metricas, umbrales, anomalias y SHAP"
+ml -> exportador: "Devuelve datos consolidados"
+exportador -> public_data: "Escribe global_state.json"
+exportador -> public_data: "Escribe laps_index.json"
+exportador -> public_data: "Escribe lap_<LapUID>.json"
+react -> public_data: "Solicita JSONs estaticos"
+public_data -> react: "Devuelve datos visuales"

@@ -193,11 +193,6 @@ def cargar_anomaly_by_lap() -> pd.DataFrame:
     return normalizar_anomaly_by_lap(laps, scores)
 
 
-def cargar_top_anomalous_samples() -> pd.DataFrame:
-    samples = _leer_parquet(config.paths.anomaly_dir / "top_anomalous_samples.parquet")
-    return normalizar_anomaly_scores(samples, cargar_thresholds())
-
-
 def cargar_model_metrics() -> pd.DataFrame:
     path = config.paths.artifacts_dir / "model_results.csv"
     if not path.exists():
@@ -237,14 +232,9 @@ def filtrar_shap_local(
     return shap_local.loc[mask].sort_values("rank")
 
 
-def cargar_shap_local(lap_uid: str, sample_in_lap: int) -> pd.DataFrame:
-    """Carga y filtra el SHAP local de una muestra. Recarga el parquet en cada llamada;
-    en bucles usa cargar_shap_local_completo + filtrar_shap_local."""
-    return filtrar_shap_local(cargar_shap_local_completo(), lap_uid, sample_in_lap)
-
-
 def cargar_telemetria_vuelta(
     lap_uid: str,
+    columns: list[str] | None = None,
 ) -> pd.DataFrame:
     path = config.paths.processed_data_dir / "final_dataset.parquet"
     if not path.exists() or not lap_uid:
@@ -252,9 +242,10 @@ def cargar_telemetria_vuelta(
 
     dataset = ds.dataset(path, format="parquet")
     available = set(dataset.schema.names)
-    columns = [column for column in TELEMETRY_COLUMNS if column in available]
+    requested_columns = TELEMETRY_COLUMNS if columns is None else columns
+    columns_to_use = [column for column in requested_columns if column in available]
     table = dataset.to_table(
-        columns=columns,
+        columns=columns_to_use,
         filter=pc.field("LapUID") == str(lap_uid),
     )
     return table.to_pandas()

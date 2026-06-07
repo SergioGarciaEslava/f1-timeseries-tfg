@@ -50,8 +50,7 @@ def codificar_categoricas(
     for col in use_cat:
         train_vals = train_features[col].astype("string").fillna("Unknown")
         test_vals = test_features[col].astype("string").fillna("Unknown")
-        # Union previa para que test no genere columnas fantasma tras get_dummies.
-        cats = pd.Index(train_vals.unique()).union(pd.Index(test_vals.unique()))
+        cats = pd.Index(train_vals.unique())
         train_features[col] = pd.Categorical(train_vals, categories=cats)
         test_features[col] = pd.Categorical(test_vals, categories=cats)
 

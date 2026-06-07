@@ -64,7 +64,6 @@ def _normalizar_canal_entero(
     telemetry[column_name] = (
         pd.to_numeric(telemetry[column_name], errors="coerce")
         .ffill()
-        .bfill()
         .fillna(0)
         .astype(dtype)
     )
@@ -130,13 +129,9 @@ def extraer_telemetria_vuelta(lap) -> pd.DataFrame:
     telemetry = telemetry.sort_values("Date", kind="mergesort").reset_index(drop=True)
 
     if "X" in telemetry.columns:
-        telemetry["X"] = pd.to_numeric(telemetry["X"], errors="coerce").interpolate(
-            limit_direction="both"
-        )
+        telemetry["X"] = pd.to_numeric(telemetry["X"], errors="coerce").ffill()
     if "Y" in telemetry.columns:
-        telemetry["Y"] = pd.to_numeric(telemetry["Y"], errors="coerce").interpolate(
-            limit_direction="both"
-        )
+        telemetry["Y"] = pd.to_numeric(telemetry["Y"], errors="coerce").ffill()
 
     _normalizar_canal_entero(telemetry, "Brake", "int8")
     _normalizar_canal_entero(telemetry, "DRS", "int16")
@@ -269,6 +264,7 @@ def ejecutar_extraccion() -> None:
     asegurar_directorios(
         [
             config.paths.cache_dir,
+            config.paths.raw_data_dir,
             config.paths.interim_data_dir,
             config.paths.processed_data_dir,
             config.paths.feature_selection_dir,
@@ -276,6 +272,8 @@ def ejecutar_extraccion() -> None:
             config.paths.evaluation_dir,
         ]
     )
+    for old_file in config.paths.raw_data_dir.glob("*.parquet"):
+        old_file.unlink()
 
     fastf1.Cache.enable_cache(str(config.paths.cache_dir))
 

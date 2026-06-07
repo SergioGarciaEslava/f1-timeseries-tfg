@@ -7,17 +7,16 @@ import json
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from sklearn.model_selection import train_test_split
 
 from src.config import config
+from src.data.splitting import split_lap_ids
+from src.train.artifact_paths import FINAL_DATASET_FILE, SPLIT_INFO_FILE
 from src.train.preprocessing import DROP_COLUMNS, normalizar_tabla
 
-FINAL_DATASET_FILE = config.paths.processed_data_dir / "final_dataset.parquet"
 SELECTED_TSFEL_FILE = (
     config.paths.feature_selection_dir / "selected_tsfel_features.json"
 )
 TSFEL_RANKING_FILE = config.paths.feature_selection_dir / "tsfel_feature_ranking.csv"
-SPLIT_INFO_FILE = config.paths.artifacts_dir / "train_test_laps.json"
 
 TRAIN_TSFEL_MAX_FEATURES = config.tsfel.max_features
 
@@ -71,44 +70,38 @@ def cargar_nombres_tsfel_clasificados() -> list[str] | None:
     return None
 
 
-def split_lap_ids(lap_ids: pd.Series) -> tuple[list[str], list[str]]:
-    """Split determinista de LapUIDs en train/test.
-
-    Ordena los LapUID unicos antes de dividir para que el resultado dependa solo del
-    conjunto de vueltas y la semilla, no del orden de lectura del parquet. Esto permite
-    que la seleccion de features (fase 3, sobre base_dataset) y el entrenamiento (fase 5,
-    sobre final_dataset) obtengan EXACTAMENTE el mismo train, evitando que el test set
-    se filtre en la seleccion de features. Requiere que ambos datasets tengan el mismo
-    conjunto de LapUID (final_dataset se construye a partir de base_dataset).
-    """
-    unique_laps = pd.Index(lap_ids.drop_duplicates()).sort_values()
-    if len(unique_laps) < 2:
-        raise ValueError(
-            "Se necesitan al menos 2 vueltas para hacer el split train/test."
-        )
-
-    test_lap_count = max(1, int(round(len(unique_laps) * config.train.test_lap_ratio)))
-    test_lap_count = min(test_lap_count, len(unique_laps) - 1)
-
-    train_laps, test_laps = train_test_split(
-        unique_laps.to_numpy(),
-        test_size=test_lap_count,
-        random_state=config.train.random_state,
-        shuffle=True,
-    )
-
-    return sorted(train_laps.tolist()), sorted(test_laps.tolist())
-
-
 def dividir_por_vuelta() -> tuple[list[str], list[str]]:
     """Divide el dataset en train y test usando grupos completos de LapUID."""
     # Split por vuelta completa para evitar leakage entre muestras de la misma serie.
-    lap_ids = pd.read_parquet(
+    lap_metadata = pd.read_parquet(
         FINAL_DATASET_FILE,
-        columns=["LapUID"],
+        columns=["LapUID", "Year"],
         filters=obtener_filtros_dataset(),
-    )["LapUID"]
-    return split_lap_ids(lap_ids)
+    )
+    return split_lap_ids(lap_metadata)
+
+
+def construir_folds_temporales(
+    data: pd.DataFrame, n_splits: int
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Crea folds expansivos por vuelta, siempre validando contra vueltas posteriores."""
+    laps = (
+        data[["LapUID", "Year"]]
+        .drop_duplicates("LapUID")
+        .sort_values(["Year", "LapUID"], kind="mergesort")["LapUID"]
+        .to_numpy()
+    )
+    if len(laps) < 2:
+        return []
+    chunks = np.array_split(laps, min(n_splits, len(laps) - 1) + 1)
+    folds = []
+    for index in range(1, len(chunks)):
+        train_laps = set(np.concatenate(chunks[:index]))
+        val_laps = set(chunks[index])
+        train_idx = np.flatnonzero(data["LapUID"].isin(train_laps).to_numpy())
+        val_idx = np.flatnonzero(data["LapUID"].isin(val_laps).to_numpy())
+        folds.append((train_idx, val_idx))
+    return folds
 
 
 def guardar_informacion_division(

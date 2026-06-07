@@ -5,11 +5,14 @@ from __future__ import annotations
 import gc
 
 import pandas as pd
-from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 from src.config import config
-from src.train.data_loading import cargar_tabla_division, muestrear_vueltas_por_ano
+from src.train.data_loading import (
+    cargar_tabla_division,
+    construir_folds_temporales,
+    muestrear_vueltas_por_ano,
+)
 from src.train.models import (
     DEFAULT_MODEL_NAMES,
     calcular_metricas,
@@ -18,11 +21,11 @@ from src.train.models import (
 from src.train.preprocessing import preparar_variables
 
 
-def validar_con_group_kfold(
+def validar_con_folds_temporales(
     train_metadata: pd.DataFrame,
     training_columns: list[str],
 ) -> pd.DataFrame:
-    """Valida modelos con GroupKFold agrupando por LapUID."""
+    """Valida modelos con folds temporales agrupados por LapUID."""
     n_splits = config.train.cv_n_splits
     cv_laps, cv_rows = muestrear_vueltas_por_ano(
         train_metadata, config.train.cv_max_rows, "cv"
@@ -34,26 +37,21 @@ def validar_con_group_kfold(
         print("No hay datos para CV.")
         return pd.DataFrame()
 
-    groups = cv_data["LapUID"].values
-    x_all, _, y_all, _, _ = preparar_variables(cv_data, cv_data.head(0))
-    del cv_data
-    gc.collect()
+    folds = construir_folds_temporales(cv_data, n_splits)
+    if not folds:
+        print("No hay suficientes vueltas para CV temporal.")
+        return pd.DataFrame()
 
-    # GroupKFold mantiene cada LapUID en un unico lado del fold.
-    gkf = GroupKFold(n_splits=n_splits)
     fold_results: list[dict] = []
 
-    for fold_idx, (train_idx, val_idx) in enumerate(
-        gkf.split(x_all, y_all, groups=groups), start=1
-    ):
+    for fold_idx, (train_idx, val_idx) in enumerate(folds, start=1):
         print(
             f"  Fold {fold_idx}/{n_splits} "
             f"({len(train_idx):,} train, {len(val_idx):,} val)"
         )
-        x_ft = x_all.iloc[train_idx]
-        x_fv = x_all.iloc[val_idx]
-        y_ft = y_all.iloc[train_idx]
-        y_fv = y_all.iloc[val_idx]
+        x_ft, x_fv, y_ft, y_fv, _ = preparar_variables(
+            cv_data.iloc[train_idx].copy(), cv_data.iloc[val_idx].copy()
+        )
 
         scaler = StandardScaler(copy=False)
         x_ft_sc = scaler.fit_transform(x_ft)
@@ -70,4 +68,6 @@ def validar_con_group_kfold(
         del x_ft, x_fv, x_ft_sc, x_fv_sc
         gc.collect()
 
+    del cv_data
+    gc.collect()
     return pd.DataFrame(fold_results)

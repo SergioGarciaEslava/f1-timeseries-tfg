@@ -7,10 +7,9 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 from src.config import config
+from src.train.artifact_paths import METRICS_CSV_FILE, PREDICTIONS_FILE
 from src.utils import imprimir_fase
 
-METRICS_CSV_FILE = config.paths.artifacts_dir / "model_results.csv"
-PREDICTIONS_FILE = config.paths.artifacts_dir / "test_predictions.parquet"
 SUMMARY_TABLE_FILE = config.paths.evaluation_dir / "model_comparison.csv"
 METRICS_PLOT_FILE = config.paths.evaluation_dir / "metrics_barplot.png"
 SCATTER_PLOT_FILE = config.paths.evaluation_dir / "real_vs_predicted.png"

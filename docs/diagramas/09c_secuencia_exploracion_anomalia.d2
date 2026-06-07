@@ -1,0 +1,32 @@
+# Compilar con: d2 --layout elk 09c_secuencia_exploracion_anomalia.d2 09c_secuencia_exploracion_anomalia.svg
+shape: sequence_diagram
+
+analista: "Usuario evaluador" {
+  style: { fill: "#DCEBFF"; stroke: "#6F91C9"; stroke-width: 2 }
+}
+app: "App React" {
+  style: { fill: "#FFF1C7"; stroke: "#D49B23"; stroke-width: 2 }
+}
+data: "dashboardData.ts" {
+  style: { fill: "#DFF0D8"; stroke: "#79A66E"; stroke-width: 2 }
+}
+jsons: "JSONs estaticos" {
+  style: { fill: "#E8E8E8"; stroke: "#7A7A7A"; stroke-width: 2 }
+}
+componentes: "Mapa, graficas y SHAP" {
+  style: { fill: "#F2DDF2"; stroke: "#9A73A8"; stroke-width: 2 }
+}
+
+analista -> app: "Abre el dashboard"
+app -> data: "Solicita estado global e indice"
+data -> jsons: "fetch global_state + laps_index"
+jsons -> data: "Devuelve resumenes"
+data -> app: "Actualiza estado"
+app -> componentes: "Renderiza listado y metricas"
+analista -> app: "Selecciona una vuelta anomala"
+app -> data: "Solicita detalle de vuelta"
+data -> jsons: "fetch lap_<LapUID>.json"
+jsons -> data: "Devuelve telemetria, referencia y SHAP"
+data -> app: "Actualiza vuelta activa"
+app -> componentes: "Sincroniza mapa, graficas y paneles"
+componentes -> analista: "Muestra anomalia explicada"

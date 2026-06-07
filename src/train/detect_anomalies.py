@@ -7,26 +7,27 @@ import json
 from pathlib import Path
 from typing import Any
 
+import joblib
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
 from src.config import config
-from src.data.parquet_io import _EscritorParquetPorBloques
+from src.data.parquet_io import EscritorParquetPorBloques
+from src.train.artifact_paths import (
+    ANOMALY_SCORES_FILE,
+    DRIVER_SUMMARY_FILE,
+    FINAL_DATASET_FILE,
+    GP_SUMMARY_FILE,
+    LAP_SUMMARY_FILE,
+    SUMMARY_FILE,
+    THRESHOLDS_FILE,
+    TOP_SAMPLES_FILE,
+)
 from src.train.models import predecir_features_modelo
 from src.train.preprocessing import normalizar_tabla, reconstruir_matriz_features
 from src.utils import asegurar_directorios
 
-FINAL_DATASET_FILE = config.paths.processed_data_dir / "final_dataset.parquet"
-
-ANOMALY_SCORES_FILE = config.paths.anomaly_dir / "anomaly_scores.parquet"
-THRESHOLDS_FILE = config.paths.anomaly_dir / "thresholds.json"
-SUMMARY_FILE = config.paths.anomaly_dir / "anomaly_summary.json"
-
-TOP_SAMPLES_FILE = config.paths.anomaly_dir / "top_anomalous_samples.parquet"
-LAP_SUMMARY_FILE = config.paths.anomaly_dir / "anomaly_by_lap.parquet"
-DRIVER_SUMMARY_FILE = config.paths.anomaly_dir / "anomaly_by_driver.parquet"
-GP_SUMMARY_FILE = config.paths.anomaly_dir / "anomaly_by_gp.parquet"
 ANOMALY_SCORE_BATCH_ROWS = config.anomaly.score_batch_rows
 ANOMALY_SCORE_WRITE_ROWS = config.anomaly.score_write_rows
 SCORED_SPLIT_NAME = "scored"
@@ -60,19 +61,6 @@ ANOMALY_RESULT_DTYPES = {
     "is_anomaly": "boolean",
     "severity": "string",
 }
-
-
-def _a_valor_json(value: Any) -> Any:
-    if isinstance(value, (np.integer,)):
-        return int(value)
-    if isinstance(value, (np.floating,)):
-        number = float(value)
-        if np.isnan(number):
-            return None
-        return number
-    if pd.isna(value):
-        return None
-    return value
 
 
 def _guardar_json(path: Path, payload: Any) -> None:
@@ -385,7 +373,10 @@ def puntuar_dataset_completo(
     if visual_warning_threshold is None:
         visual_warning_threshold = threshold
 
-    writer = _EscritorParquetPorBloques(
+    scaler_path = config.paths.models_dir / "linear_scaler.joblib"
+    scaler = joblib.load(scaler_path) if scaler_path.exists() else None
+
+    writer = EscritorParquetPorBloques(
         ANOMALY_SCORES_FILE, target_rows=ANOMALY_SCORE_WRITE_ROWS
     )
     summary = _ResumenPuntuacionAnomalias()
@@ -396,7 +387,7 @@ def puntuar_dataset_completo(
             x_score, y_score, score_info = construir_entradas_puntuacion_con_contrato(
                 score_data, contrato
             )
-            y_hat_score = predecir_features_modelo(model, x_score)
+            y_hat_score = predecir_features_modelo(model, x_score, scaler=scaler)
             score_results = construir_resultados_puntuacion(
                 score_info,
                 y_score,

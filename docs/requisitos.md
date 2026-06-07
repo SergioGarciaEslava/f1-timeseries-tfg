@@ -1,208 +1,462 @@
-# Requisitos del Sistema
+# Requisitos del sistema
 
-Sistema de deteccion de anomalias en telemetria de Formula 1 basado en series temporales.
-Predice la distancia recorrida en el siguiente segundo (`y_delta_d_1s`) y detecta desviaciones
-significativas respecto al comportamiento esperado.
+Sistema de deteccion de anomalias en telemetria de Formula 1 basado en series temporales a 1 Hz. El sistema predice `y_delta_d_1s`, mide el residual de la prediccion y muestra las desviaciones en un dashboard React que consume artefactos JSON pregenerados.
 
-El sistema se divide en dos subsistemas independientes:
-- **Pipeline ML** (Python): extraccion, feature engineering, entrenamiento, deteccion, explicabilidad.
-- **Dashboard** (React): visualizacion interactiva de los resultados, sin servidor.
+Este documento usa el formato de la memoria tomada como referencia: requisitos de informacion, requisitos funcionales, requisitos no funcionales, reglas de negocio y matrices de trazabilidad.
 
----
+## Objetivos del proyecto
 
-## Parte 1: Requisitos Funcionales
+### Objetivo general
 
-### 1.1 Ingesta y preprocesamiento
+| ID | Objetivo |
+|---|---|
+| OG-01 | Desarrollar un sistema capaz de analizar datos publicos de Formula 1 y detectar comportamientos anomalos en vueltas de carrera mediante tecnicas de aprendizaje automatico. |
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RF-01 | Extraer telemetria de carreras F1 desde FastF1 a frecuencia fija de 1 Hz | 1 Hz es la frecuencia maxima fiable de la API; estandariza la serie para features temporales |
-| RF-02 | Filtrar exclusivamente vueltas limpias (green flag, sin pit, `IsAccurate=True`) | Las vueltas con incidentes introducen patrones espurios que contaminarien el modelo |
-| RF-03 | Incorporar datos meteorologicos (temperatura, humedad, viento, lluvia) por vuelta | Condiciones ambientales explican variaciones legitimas de velocidad |
-| RF-04 | Generar identificador unico por vuelta (`LapUID = Year_GP_Driver_lap_N`) | Permite trazabilidad completa y split sin ambiguedad |
-| RF-05 | Persistir telemetria extraida a parquet por vuelta, con resumen de extraccion | Facilita re-ejecucion incremental y auditoria |
+### Objetivos especificos
 
-### 1.2 Feature engineering
+| ID | Objetivo |
+|---|---|
+| OE-01 | Obtener datos publicos de Formula 1 mediante FastF1, especialmente telemetria del monoplaza, condiciones climaticas, contexto de carrera e informacion de pilotos. |
+| OE-02 | Diseñar un proceso de extraccion, limpieza y transformacion de datos que permita construir un dataset para analisis posterior. |
+| OE-03 | Tratar la informacion como series temporales, considerando la evolucion temporal y espacial de las variables seleccionadas. |
+| OE-04 | Aplicar ingenieria de caracteristicas para obtener variables que representen mejor el comportamiento de las vueltas. |
+| OE-05 | Entrenar y evaluar modelos de aprendizaje automatico capaces de predecir el comportamiento esperado del monoplaza durante el proximo segundo. |
+| OE-06 | Detectar comportamientos anomalos a partir de la diferencia entre valores reales y valores predichos por los modelos entrenados. |
+| OE-07 | Evitar fugas de informacion durante entrenamiento y evaluacion, manteniendo las vueltas como unidad minima de separacion y respetando la dimension temporal. |
+| OE-08 | Comparar vueltas predichas por los modelos y vueltas reales observadas para contextualizar las anomalias detectadas. |
+| OE-09 | Incorporar explicabilidad para analizar las variables que influyen en las predicciones del modelo y en las vueltas con anomalias. |
+| OE-10 | Desarrollar un dashboard web interactivo para visualizar telemetria, anomalias, metricas, explicabilidad global/local y la posicion de las anomalias en el circuito. |
+| OE-11 | Evaluar el sistema mediante metricas de rendimiento, analisis de residuos e inspeccion visual de los resultados. |
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RF-06 | Calcular target `y_delta_d_1s` como diferencia de distancia entre t+1 y t | Captura el comportamiento cinematico del coche en el segundo siguiente |
-| RF-07 | Derivar aceleracion (dSpeed/dt) y cambio angular (dAngulo_XY/dt) por vuelta | Senales fisicas de primer orden que contextualizan la dinamica |
-| RF-08 | Calcular rolling statistics (media, std, min, max) con ventana de 5 muestras sobre senales continuas | Captura tendencias locales sin perder la resolucion temporal |
-| RF-09 | Extraer features TSFEL del dominio estadistico sobre 5 senales de entrada | TSFEL proporciona descriptores de series temporales validados academicamente |
-| RF-10 | Seleccionar features TSFEL mediante mutual information + filtro de correlacion (< 0.80), maximo 30 | Evita colinealidad y reduce dimensionalidad sin perder informacion relevante |
-| RF-11 | Persistir features seleccionadas como artefacto reutilizable entre ejecuciones | Permite reproducir el mismo espacio de features sin recalcular la seleccion |
+## Requisitos de informacion
 
-### 1.3 Entrenamiento y seleccion de modelos
+Los requisitos de informacion recogen los datos que el sistema debe recopilar, generar y conservar para ejecutar el pipeline y defender sus resultados.
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RF-12 | Dividir train/test por vueltas completas (nunca partir una vuelta entre splits) | Evita data leakage temporal entre muestras de la misma serie |
-| RF-13 | Validar con GroupKFold agrupado por LapUID (5 folds) | Validacion cruzada que respeta la estructura temporal de los datos |
-| RF-14 | Entrenar 6 modelos: LinearRegression, DecisionTree, RandomForest, HistGradientBoosting, XGBoost, LightGBM | Cubre desde baselines lineales hasta ensembles de gradiente para comparacion justa |
-| RF-15 | Optimizar hiperparametros de modelos tree-based con Optuna (TPE, GroupKFold) | Busqueda bayesiana eficiente que respeta la validacion por grupos |
-| RF-16 | Seleccionar mejor modelo por RMSE CV de Optuna > RMSE CV manual > RMSE test (cascada de 3 niveles) | Prioriza estimaciones menos sesgadas; test nunca decide la seleccion |
-| RF-17 | Persistir cada modelo entrenado, scaler, contrato de features y metadatos | Permite scoring y explicabilidad sin re-entrenamiento |
+### IRQ-001. Telemetria historica de Formula 1
 
-### 1.4 Deteccion de anomalias
+| Campo | Valor |
+|---|---|
+| **IRQ-001** | **Telemetria historica de Formula 1** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Muy alta. |
+| Datos especificos | `Speed`, `RPM`, `Throttle`, `Brake`, `DRS`, `nGear`, `X`, `Y`, `Distance`, `SampleInLap`. |
+| Descripcion | El sistema debe recopilar telemetria historica desde FastF1 y remuestrearla a 1 Hz para que cada fila represente una muestra temporal dentro de una vuelta. |
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RF-18 | Calcular umbral de anomalia como cuantil 0.99 de errores absolutos en train | Calibra el detector exclusivamente con datos no contaminados por test |
-| RF-19 | Calcular umbral visual (warning) como cuantil 0.95 en train | Proporciona una franja intermedia que anticipa zonas de riesgo |
-| RF-20 | Asignar severidad en 3 niveles: normal, warning, high | Simplifica la interpretacion visual sin perder granularidad del score continuo |
-| RF-21 | Puntuar el dataset completo (train + test) con el mejor modelo | El dashboard necesita scores de todas las vueltas para navegacion completa |
-| RF-22 | Generar resumenes agregados por vuelta, piloto y GP | Permite rankings y filtros a distintos niveles de agregacion |
-| RF-23 | Identificar vuelta de referencia para cada anomala (cascada: stint, GP, driver) | La comparacion con una vuelta normal del mismo contexto hace la anomalia interpretable |
+Cuadro RQ.1: IRQ-001. Telemetria historica de Formula 1.
 
-### 1.5 Explicabilidad
+### IRQ-002. Metadatos de vuelta y contexto deportivo
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RF-24 | Calcular SHAP global (mean |SHAP|) sobre muestra de train con TreeExplainer | Identifica que features aportan mas al modelo a nivel global |
-| RF-25 | Calcular SHAP local para las top N muestras anomalas | Explica POR QUE una muestra concreta es anomala, no solo QUE es anomala |
-| RF-26 | Persistir explicaciones como artefactos consumibles por el dashboard | Desacopla el coste de SHAP de la visualizacion |
+| Campo | Valor |
+|---|---|
+| **IRQ-002** | **Metadatos de vuelta y contexto deportivo** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Muy alta. |
+| Datos especificos | `Year`, `GP`, `Driver`, `Team`, `LapNumber`, `LapUID`, `Stint`, `Compound`, `TyreLife`, `FreshTyre`, `IsAccurate`, `TrackStatus`. |
+| Descripcion | El sistema debe conservar los metadatos necesarios para identificar cada vuelta, filtrar vueltas limpias y separar train/test por `LapUID`. |
 
-### 1.6 Exportacion para dashboard
+Cuadro RQ.2: IRQ-002. Metadatos de vuelta y contexto deportivo.
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RF-27 | Generar `global_state.json` con metricas, umbrales, SHAP global y metadatos del pipeline | Archivo unico de contexto para que el dashboard arranque sin multiples fetches |
-| RF-28 | Generar `laps_index.json` con el ranking de vueltas anomalas (top N configurable) | Indice ligero para renderizar la sidebar sin cargar telemetria |
-| RF-29 | Generar un JSON por vuelta anomala con telemetria, referencia y SHAP local | Carga bajo demanda — el dashboard solo descarga la vuelta activa |
-| RF-30 | Redondear floats a 4 decimales en los JSONs exportados | Reduce tamano de archivo sin impacto visual perceptible |
+### IRQ-003. Condiciones meteorologicas
 
-### 1.7 Dashboard interactivo
+| Campo | Valor |
+|---|---|
+| **IRQ-003** | **Condiciones meteorologicas** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Media. |
+| Datos especificos | `AirTemp`, `TrackTemp`, `Humidity`, `Pressure`, `Rainfall`, `WindDirection`, `WindSpeed`. |
+| Descripcion | El sistema debe asociar condiciones meteorologicas a las vueltas para contextualizar variaciones legitimas de rendimiento. |
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RF-31 | Cargar datos desde JSONs estaticos pregenerados, sin servidor backend | Elimina la dependencia de Python en la maquina del evaluador; basta con servir archivos |
-| RF-32 | Sidebar con lista de vueltas anomalas, filtrable por GP, con indicador visual de severidad | Permite navegacion rapida al caso de interes |
-| RF-33 | Mapa SVG del circuito con coordenadas reales, coloreado por intensidad de anomaly score | Muestra DONDE en el circuito ocurren las anomalias |
-| RF-34 | Panel fijo (esquina superior izquierda del mapa) con metricas de la muestra en hover/seleccion: speed, throttle, brake, RPM, anomaly score | Informacion contextual inmediata sin abandonar el mapa |
-| RF-35 | Graficos de telemetria multi-canal sincronizados: Speed, Anomaly Score (grandes), Throttle, Brake, RPM (secundarios) | Vision completa del comportamiento del coche en la vuelta |
-| RF-36 | Superposicion de telemetria de referencia (linea discontinua) sobre la vuelta anomala | Comparacion visual directa entre comportamiento normal y anomalo |
-| RF-37 | Lineas de umbral (high y warning) en el grafico de anomaly score | Contextualizan la magnitud del score respecto a los limites configurados |
-| RF-38 | Regiones coloreadas de severidad como fondo en todos los graficos de telemetria | Identificacion visual inmediata de las zonas anomalas en cada senal |
-| RF-39 | Barra de distancia con regiones de severidad y navegacion por click | Permite saltar a cualquier punto de la vuelta |
-| RF-40 | Panel de metricas del modelo: tabla comparativa de todos los modelos, modelo activo destacado | Transparencia sobre la calidad del pipeline que genero los resultados |
-| RF-41 | Panel de explicabilidad local (SHAP): top features de la muestra seleccionada | El usuario entiende QUE features causaron la prediccion anomala |
-| RF-42 | Panel de explicabilidad global (SHAP): top 10 features del modelo | Vision de que aprende el modelo en general, complementando la explicacion local |
-| RF-43 | Cursor sincronizado entre mapa, graficos y barra de distancia (hover + click) | Interaccion cohesiva — un solo gesto actualiza toda la interfaz |
-| RF-44 | Estados vacios informativos cuando faltan artefactos de una fase del pipeline | Nunca un crash; siempre un mensaje que indica que fase ejecutar |
+Cuadro RQ.3: IRQ-003. Condiciones meteorologicas.
 
----
+### IRQ-004. Dataset de entrenamiento
 
-## Parte 2: Requisitos No Funcionales
+| Campo | Valor |
+|---|---|
+| **IRQ-004** | **Dataset de entrenamiento** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Muy alta. |
+| Datos especificos | Target `y_delta_d_1s`, variables fisicas (`Acceleration`, `AngleChange`), rolling features, features TSFEL seleccionadas y variables categoricas codificables. |
+| Descripcion | El sistema debe generar un dataset final persistido que permita entrenar modelos sin repetir la extraccion de datos. |
 
-### 2.1 Reproducibilidad
+Cuadro RQ.4: IRQ-004. Dataset de entrenamiento.
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RNF-01 | Semilla fija (`random_state=42`) en todas las operaciones estocasticas | Cualquier re-ejecucion produce los mismos resultados |
-| RNF-02 | Split train/test por LapUID, validacion por GroupKFold | Previene leakage temporal entre muestras de la misma vuelta |
-| RNF-03 | Umbral calculado exclusivamente sobre residuales de train | Previene contaminacion con datos de evaluacion |
-| RNF-04 | Versionado metodologico (`flow_version`) en artefactos de resumen | Trazabilidad de que pipeline genero cada resultado |
+### IRQ-005. Resultados de entrenamiento y evaluacion
 
-### 2.2 Rendimiento y escalabilidad
+| Campo | Valor |
+|---|---|
+| **IRQ-005** | **Resultados de entrenamiento y evaluacion** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Alta. |
+| Datos especificos | `model_results.csv`, `cv_results.csv`, `optuna_best_params.json`, `optuna_trials.csv`, `test_predictions.parquet`, `model_metadata.json`. |
+| Descripcion | El sistema debe conservar metricas, predicciones, seleccion de modelo e hiperparametros para auditar la decision del modelo activo. |
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RNF-05 | Escritura incremental a parquet por bloques de 25k filas con promocion atomica | Evita retener datasets completos en memoria y previene ficheros parciales corruptos |
-| RNF-06 | Carga lazy con filtros pyarrow por LapUID en entrenamiento, scoring y exportacion | Permite escalar a temporadas completas sin agotar memoria |
-| RNF-07 | Limitacion de filas que preserva vueltas completas con representacion proporcional por ano | Permite iterar rapido sin romper la estructura temporal |
-| RNF-08 | Paralelismo con spawn context en la extraccion TSFEL del dataset final | Aprovecha multiples cores sin problemas de estado compartido |
-| RNF-09 | Carga bajo demanda de telemetria por vuelta en el dashboard | Solo se descarga el JSON de la vuelta activa, no todas al inicio |
-| RNF-10 | Memoizacion de componentes React (React.memo) y computos derivados (useMemo) | Evita re-renders innecesarios en interacciones de alta frecuencia (hover) |
-| RNF-11 | WebGL (scattergl) para graficos de telemetria con cientos de puntos | Renderizado GPU vs SVG, mejora significativa en fluidez de interaccion |
+Cuadro RQ.5: IRQ-005. Resultados de entrenamiento y evaluacion.
 
-### 2.3 Mantenibilidad
+### IRQ-006. Resultados de anomalias
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RNF-12 | Configuracion centralizada por dataclasses Python, acceso via `config.<scope>.<field>` | Un unico punto de verdad para parametros del pipeline |
-| RNF-13 | Pipeline ejecutable en orden fijo de 10 fases, cada una activable por flag | Permite re-ejecutar fases individuales sin dependencias implicitas |
-| RNF-14 | Formateo automatico con black; TypeScript estricto en frontend | Elimina debates de estilo y detecta errores de tipo en compilacion |
-| RNF-15 | Tests con unittest en Python; build sin errores TypeScript como gate | Red de seguridad minima para regresiones |
-| RNF-16 | Separacion completa ML/Frontend: el dashboard nunca ejecuta Python ni accede a parquet | Dos artefactos desplegables independientemente |
+| Campo | Valor |
+|---|---|
+| **IRQ-006** | **Resultados de anomalias** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Muy alta. |
+| Datos especificos | `prediction_error`, `anomaly_score`, umbrales q95/q99, severidad, resumen por vuelta, top muestras anomalas y vuelta de referencia. |
+| Descripcion | El sistema debe persistir los scores de anomalia y sus resumenes para analizarlos sin recalcular predicciones. |
 
-### 2.4 Restricciones de diseno
+Cuadro RQ.6: IRQ-006. Resultados de anomalias.
 
-| ID | Requisito | Justificacion |
-|----|-----------|---------------|
-| RNF-17 | Frecuencia fija 1 Hz para toda la telemetria | Condicion central: las features temporales y TSFEL asumen frecuencia constante |
-| RNF-18 | Solo sesiones de carrera ("R") | El TFG se centra en comportamiento bajo condiciones de carrera real |
-| RNF-19 | Solo vueltas con green flag, sin pit, con `IsAccurate=True` | Define la poblacion de referencia limpia sobre la que el modelo aprende |
-| RNF-20 | TSFEL como unica libreria de features de series temporales | Decision metodologica del TFG: libreria validada y reproducible |
-| RNF-21 | Deteccion no supervisada por residuales de prediccion (sin etiquetas de anomalia) | No existen etiquetas de incidente verificadas; la severidad es derivada de cuantiles |
-| RNF-22 | SHAP limitado a modelos tree-based (TreeExplainer) | Equilibrio entre fidelidad de explicacion y coste computacional |
-| RNF-23 | Sin interfaz CLI; configuracion editada directamente en codigo | Simplicidad apropiada para un prototipo de investigacion |
+### IRQ-007. Artefactos de explicabilidad y dashboard
 
----
+| Campo | Valor |
+|---|---|
+| **IRQ-007** | **Artefactos de explicabilidad y dashboard** |
+| Version | v1.0. |
+| Rol | Usuario evaluador. |
+| Importancia | Alta. |
+| Datos especificos | `shap_global.parquet`, `shap_local.parquet`, `shap_summary.json`, `global_state.json`, `laps_index.json`, `laps/lap_<LapUID>.json`. |
+| Descripcion | El sistema debe guardar explicaciones SHAP y datos visuales en artefactos que el dashboard React pueda leer. |
 
-## Parte 3: Requisitos de Informacion
+Cuadro RQ.7: IRQ-007. Artefactos de explicabilidad y dashboard.
 
-### 3.1 Datos de entrada
+## Requisitos funcionales
 
-| ID | Requisito | Contenido |
-|----|-----------|-----------|
-| RI-01 | Fuente de datos | FastF1 API con cache habilitado |
-| RI-02 | Alcance temporal | Temporadas 2021-2025 (configurable) |
-| RI-03 | Canales de telemetria | Speed, RPM, Throttle, Brake, DRS, nGear, X, Y, Distance |
-| RI-04 | Datos meteorologicos | AirTemp, Humidity, Pressure, Rainfall, TrackTemp, WindDirection, WindSpeed |
-| RI-05 | Metadatos de vuelta | Year, GP, Driver, Team, LapNumber, Stint, Compound, TyreLife, FreshTyre |
+Los requisitos funcionales describen las acciones que el sistema debe ejecutar para cumplir los objetivos del TFG.
 
-### 3.2 Espacio de features
+### RF-001. Extraer telemetria limpia desde FastF1
 
-| ID | Requisito | Contenido |
-|----|-----------|-----------|
-| RI-06 | Target | `y_delta_d_1s` (distancia recorrida en el proximo segundo) |
-| RI-07 | Features fisicas derivadas | Acceleration, AngleChange |
-| RI-08 | Rolling features | Media, std, min, max (ventana 5s) sobre senales continuas; media movil sobre discretas |
-| RI-09 | Features TSFEL | Hasta 30 features del dominio estadistico, seleccionadas por MI + correlacion |
-| RI-10 | Categoricas (OHE) | GP, Driver, Team, Compound, FreshTyre |
+| Campo | Valor |
+|---|---|
+| **RF-001** | **Extraer telemetria limpia desde FastF1** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Muy alta. |
+| Descripcion | El sistema debe descargar sesiones de carrera, remuestrear la telemetria a 1 Hz, filtrar vueltas limpias y persistir los datos por vuelta en parquet. |
 
-### 3.3 Artefactos del pipeline ML
+Cuadro RQ.8: RF-001. Extraer telemetria limpia desde FastF1.
 
-| ID | Requisito | Contenido |
-|----|-----------|-----------|
-| RI-11 | Datasets | raw/*.parquet, interim/base_dataset.parquet, processed/final_dataset.parquet |
-| RI-12 | Artefactos de seleccion | selected_tsfel_features.json, tsfel_feature_ranking.csv |
-| RI-13 | Artefactos de modelos | *.joblib (modelos + scaler), feature_columns.json, model_metadata.json, train_test_laps.json |
-| RI-14 | Artefactos de anomalias | anomaly_scores.parquet, thresholds.json, anomaly_by_lap.parquet, top_anomalous_samples.parquet |
-| RI-15 | Artefactos de explicabilidad | shap_global.parquet, shap_local.parquet, shap_summary.json |
-| RI-16 | Artefactos de evaluacion | model_results.csv, cv_results.csv, optuna_best_params.json |
+### RF-002. Construir el dataset base y final
 
-### 3.4 Artefactos del dashboard (JSONs estaticos)
+| Campo | Valor |
+|---|---|
+| **RF-002** | **Construir el dataset base y final** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Muy alta. |
+| Descripcion | El sistema debe calcular `y_delta_d_1s`, variables fisicas, rolling features y el dataset final con las columnas seleccionadas para modelado. |
 
-| ID | Requisito | Contenido |
-|----|-----------|-----------|
-| RI-17 | global_state.json | Modelo activo, metricas de todos los modelos, umbrales, SHAP global, KPIs de anomalias, flow_version |
-| RI-18 | laps_index.json | Ranking de vueltas anomalas: LapUID, Year, GP, Driver, severidad, scores, conteos |
-| RI-19 | laps/lap_<LapUID>.json | Telemetria (posicion, velocidad, scores, severidad), referencia, SHAP local de la muestra top |
+Cuadro RQ.9: RF-002. Construir el dataset base y final.
 
-### 3.5 Tipos del frontend (TypeScript)
+### RF-003. Seleccionar caracteristicas TSFEL
 
-| ID | Requisito | Contenido |
-|----|-----------|-----------|
-| RI-20 | TelemetrySample | SampleInLap, Distance, X, Y, Speed, Throttle, Brake, RPM, nGear, DRS, anomaly_score, severity, y_true, y_hat, threshold |
-| RI-21 | GlobalState | active_model, model_metrics, thresholds, shap_global, model_selection, anomaly_kpis |
-| RI-22 | LapIndex | LapUID, Year, GP, Driver, LapNumber, max_anomaly_score, max_severity, anomaly_count |
-| RI-23 | LapDetail | metadata, telemetry[], reference_telemetry[], reference_metadata, selected_anomaly (SHAP local) |
+| Campo | Valor |
+|---|---|
+| **RF-003** | **Seleccionar caracteristicas TSFEL** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Alta. |
+| Descripcion | El sistema debe extraer features TSFEL del dominio estadistico y seleccionar un subconjunto mediante mutual information y filtro de correlacion calculados solo sobre train. |
 
----
+Cuadro RQ.10: RF-003. Seleccionar caracteristicas TSFEL.
+
+### RF-004. Dividir y validar por vueltas completas
+
+| Campo | Valor |
+|---|---|
+| **RF-004** | **Dividir y validar por vueltas completas** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Muy alta. |
+| Descripcion | El sistema debe separar train/test y los folds de validacion usando vueltas completas identificadas por `LapUID`, sin mezclar muestras de una misma vuelta entre conjuntos. |
+
+Cuadro RQ.11: RF-004. Dividir y validar por vueltas completas.
+
+### RF-005. Entrenar y comparar modelos de regresion
+
+| Campo | Valor |
+|---|---|
+| **RF-005** | **Entrenar y comparar modelos de regresion** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Muy alta. |
+| Descripcion | El sistema debe entrenar modelos baseline, como Linear Regression, Decision Tree Regressor y Random Forest Regressor, y comparar sus metricas de regresion. |
+
+Cuadro RQ.12: RF-005. Entrenar y comparar modelos de regresion.
+
+### RF-006. Optimizar hiperparametros dentro de train
+
+| Campo | Valor |
+|---|---|
+| **RF-006** | **Optimizar hiperparametros dentro de train** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Media. |
+| Descripcion | El sistema debe ejecutar Optuna sobre modelos configurados para busqueda y evaluar cada trial con folds temporales por `LapUID`, sin usar test para decidir hiperparametros. |
+
+Cuadro RQ.13: RF-006. Optimizar hiperparametros dentro de train.
+
+### RF-007. Detectar anomalias por residual de prediccion
+
+| Campo | Valor |
+|---|---|
+| **RF-007** | **Detectar anomalias por residual de prediccion** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Muy alta. |
+| Descripcion | El sistema debe calcular `prediction_error = y_hat - y_true`, obtener `anomaly_score = abs(prediction_error)`, calibrar umbrales con train y asignar severidad visual. |
+
+Cuadro RQ.14: RF-007. Detectar anomalias por residual de prediccion.
+
+### RF-008. Generar explicabilidad SHAP offline
+
+| Campo | Valor |
+|---|---|
+| **RF-008** | **Generar explicabilidad SHAP offline** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Alta. |
+| Descripcion | El sistema debe calcular importancia SHAP global sobre una muestra de train y SHAP local para las principales muestras anomalas, guardando el resultado como artefactos. |
+
+Cuadro RQ.15: RF-008. Generar explicabilidad SHAP offline.
+
+### RF-009. Exportar datos para el dashboard React
+
+| Campo | Valor |
+|---|---|
+| **RF-009** | **Exportar datos para el dashboard React** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Alta. |
+| Descripcion | El sistema debe generar `global_state.json`, `laps_index.json` y un JSON por vuelta anomala con telemetria, referencia, predicciones, scores y SHAP local. |
+
+Cuadro RQ.16: RF-009. Exportar datos para el dashboard React.
+
+### RF-010. Visualizar y comparar anomalias
+
+| Campo | Valor |
+|---|---|
+| **RF-010** | **Visualizar y comparar anomalias** |
+| Version | v1.0. |
+| Rol | Usuario evaluador. |
+| Importancia | Alta. |
+| Descripcion | El dashboard debe permitir explorar vueltas anomalas, circuito, telemetria, comparacion con referencia, metricas del modelo y explicaciones SHAP sin ejecutar Python en tiempo de visualizacion. |
+
+Cuadro RQ.17: RF-010. Visualizar y comparar anomalias.
+
+## Requisitos no funcionales
+
+Los requisitos no funcionales definen restricciones de calidad, rendimiento y mantenimiento.
+
+### RNF-001. Reproducibilidad
+
+| Campo | Valor |
+|---|---|
+| **RNF-001** | **Reproducibilidad** |
+| Version | v1.0. |
+| Rol | Gestor del proyecto. |
+| Importancia | Muy alta. |
+| Descripcion | El sistema debe usar configuracion centralizada, semilla fija cuando aplique y artefactos persistidos para poder repetir una ejecucion y auditar sus resultados. |
+
+Cuadro RQ.18: RNF-001. Reproducibilidad.
+
+### RNF-002. Rendimiento y uso de memoria
+
+| Campo | Valor |
+|---|---|
+| **RNF-002** | **Rendimiento y uso de memoria** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Alta. |
+| Descripcion | El sistema debe evitar cargas completas innecesarias, escribir por bloques y cargar solo columnas o vueltas necesarias cuando ejecute entrenamiento, scoring, inspeccion o exportacion. |
+
+Cuadro RQ.19: RNF-002. Rendimiento y uso de memoria.
+
+### RNF-003. Mantenibilidad del codigo
+
+| Campo | Valor |
+|---|---|
+| **RNF-003** | **Mantenibilidad del codigo** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Alta. |
+| Descripcion | El codigo debe separar responsabilidades por fase, mantener tests unitarios para logica critica y usar `black` en los ficheros Python modificados. |
+
+Cuadro RQ.20: RNF-003. Mantenibilidad del codigo.
+
+### RNF-004. Trazabilidad de artefactos
+
+| Campo | Valor |
+|---|---|
+| **RNF-004** | **Trazabilidad de artefactos** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Alta. |
+| Descripcion | El sistema debe registrar, para cada artefacto relevante, la fase que lo genero, la configuracion usada y el modelo activo cuando corresponda. |
+
+Cuadro RQ.21: RNF-004. Trazabilidad de artefactos.
+
+### RNF-005. Usabilidad del dashboard
+
+| Campo | Valor |
+|---|---|
+| **RNF-005** | **Usabilidad del dashboard** |
+| Version | v1.0. |
+| Rol | Usuario evaluador. |
+| Importancia | Media. |
+| Descripcion | El dashboard debe mostrar estados vacios cuando falten artefactos y permitir navegar por vueltas, muestras y paneles sin bloquear la exploracion. |
+
+Cuadro RQ.22: RNF-005. Usabilidad del dashboard.
+
+## Reglas de negocio
+
+Las reglas de negocio fijan decisiones metodologicas que no deben cambiar sin justificacion explicita en la memoria.
+
+### RN-001. Frecuencia fija de telemetria
+
+| Campo | Valor |
+|---|---|
+| **RN-001** | **Frecuencia fija de telemetria** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Muy alta. |
+| Descripcion | El pipeline debe remuestrear a 1 Hz toda la telemetria que use. |
+
+Cuadro RQ.23: RN-001. Frecuencia fija de telemetria.
+
+### RN-002. Unidad indivisible de split
+
+| Campo | Valor |
+|---|---|
+| **RN-002** | **Unidad indivisible de split** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Muy alta. |
+| Descripcion | Una vuelta completa, identificada por `LapUID`, no puede aparecer a la vez en train y test ni en train y validacion dentro de un fold. |
+
+Cuadro RQ.24: RN-002. Unidad indivisible de split.
+
+### RN-003. Target principal
+
+| Campo | Valor |
+|---|---|
+| **RN-003** | **Target principal** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Muy alta. |
+| Descripcion | El proyecto usa `y_delta_d_1s` como target; esta variable mide la distancia recorrida en el siguiente segundo. |
+
+Cuadro RQ.25: RN-003. Target principal.
+
+### RN-004. Alcance de vueltas limpias
+
+| Campo | Valor |
+|---|---|
+| **RN-004** | **Alcance de vueltas limpias** |
+| Version | v1.0. |
+| Rol | Analista del sistema. |
+| Importancia | Alta. |
+| Descripcion | El modelo aprende sobre vueltas limpias: `IsAccurate=True`, sin pit y con `TrackStatus` compatible con green flag. |
+
+Cuadro RQ.26: RN-004. Alcance de vueltas limpias.
+
+### RN-005. TSFEL obligatorio
+
+| Campo | Valor |
+|---|---|
+| **RN-005** | **TSFEL obligatorio** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Alta. |
+| Descripcion | El feature engineering debe incluir TSFEL; la configuracion actual usa el dominio estadistico. |
+
+Cuadro RQ.27: RN-005. TSFEL obligatorio.
+
+### RN-006. Separacion entre pipeline y dashboard
+
+| Campo | Valor |
+|---|---|
+| **RN-006** | **Separacion entre pipeline y dashboard** |
+| Version | v1.0. |
+| Rol | Desarrollador. |
+| Importancia | Media. |
+| Descripcion | El dashboard no debe entrenar modelos, recalcular anomalias ni ejecutar SHAP; solo lee artefactos exportados. |
+
+Cuadro RQ.28: RN-006. Separacion entre pipeline y dashboard.
+
+### RN-007. Interpretacion de SHAP
+
+| Campo | Valor |
+|---|---|
+| **RN-007** | **Interpretacion de SHAP** |
+| Version | v1.0. |
+| Rol | Usuario evaluador. |
+| Importancia | Alta. |
+| Descripcion | SHAP explica contribuciones al output del modelo, no causalidad fisica directa ni fallos mecanicos reales. |
+
+Cuadro RQ.29: RN-007. Interpretacion de SHAP.
+
+## Matrices de trazabilidad
+
+### Matriz de requisitos de informacion
+
+| Requisito | OE-01 | OE-02 | OE-03 | OE-04 | OE-05 | OE-06 | OE-07 | OE-08 | OE-09 | OE-10 | OE-11 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| IRQ-001 | X |  | X |  |  |  |  |  |  |  |  |
+| IRQ-002 | X | X |  |  |  |  | X |  |  |  |  |
+| IRQ-003 | X |  |  |  |  |  |  |  |  |  |  |
+| IRQ-004 |  | X | X | X | X |  |  |  |  |  |  |
+| IRQ-005 |  |  |  |  | X |  |  |  |  |  | X |
+| IRQ-006 |  |  |  |  |  | X |  | X |  | X | X |
+| IRQ-007 |  |  |  |  |  |  |  |  | X | X |  |
+
+Matriz RQ.1: Trazabilidad entre requisitos de informacion y objetivos.
+
+### Matriz de requisitos funcionales
+
+| Requisito | OE-01 | OE-02 | OE-03 | OE-04 | OE-05 | OE-06 | OE-07 | OE-08 | OE-09 | OE-10 | OE-11 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| RF-001 | X | X |  |  |  |  |  |  |  |  |  |
+| RF-002 |  | X | X | X |  |  |  |  |  |  |  |
+| RF-003 |  |  |  | X |  |  |  |  |  |  |  |
+| RF-004 |  |  |  |  |  |  | X |  |  |  |  |
+| RF-005 |  |  |  |  | X |  |  |  |  |  | X |
+| RF-006 |  |  |  |  | X |  | X |  |  |  | X |
+| RF-007 |  |  |  |  |  | X |  |  |  |  | X |
+| RF-008 |  |  |  |  |  |  |  |  | X |  |  |
+| RF-009 |  |  |  |  |  |  |  | X | X | X |  |
+| RF-010 |  |  |  |  |  |  |  | X | X | X | X |
+
+Matriz RQ.2: Trazabilidad entre requisitos funcionales y objetivos.
+
+### Matriz de requisitos no funcionales y reglas de negocio
+
+| Requisito | OE-01 | OE-02 | OE-03 | OE-04 | OE-05 | OE-06 | OE-07 | OE-08 | OE-09 | OE-10 | OE-11 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| RNF-001 |  | X |  |  |  |  | X |  |  |  | X |
+| RNF-002 |  | X |  |  |  |  |  |  |  | X |  |
+| RNF-003 |  | X |  |  | X |  |  |  |  | X | X |
+| RNF-004 |  | X |  |  | X | X |  |  | X |  | X |
+| RNF-005 |  |  |  |  |  |  |  | X | X | X |  |
+| RN-001 |  |  | X | X | X |  |  |  |  |  |  |
+| RN-002 |  |  |  |  |  |  | X |  |  |  |  |
+| RN-003 |  |  |  |  | X | X |  |  |  |  |  |
+| RN-004 |  | X |  |  | X | X |  |  |  |  |  |
+| RN-005 |  |  |  | X |  |  |  |  |  |  |  |
+| RN-006 |  |  |  |  |  |  |  |  |  | X |  |
+| RN-007 |  |  |  |  |  |  |  |  | X |  | X |
+
+Matriz RQ.3: Trazabilidad entre requisitos no funcionales, reglas de negocio y objetivos.
 
 ## Resumen
 
 | Tipo | Cantidad |
-|------|----------|
-| Requisitos Funcionales (RF) | 44 |
-| Requisitos No Funcionales (RNF) | 23 |
-| Requisitos de Informacion (RI) | 23 |
-| **Total** | **90** |
-
-Reduccion de 149 a 90 requisitos respecto a la version anterior. Se eliminaron duplicidades
-(RF-06/RNF-16 del original), detalles de implementacion que no son requisitos (tipos de datos
-internos, invocaciones de gc.collect), y se fusionaron entradas que describian el mismo concepto
-desde distintos angulos. El documento refleja el estado actual del sistema tras la eliminacion
-de prediction_error del frontend y la incorporacion del panel fijo del circuito.
+|---|---:|
+| Requisitos de informacion (`IRQ`) | 7 |
+| Requisitos funcionales (`RF`) | 10 |
+| Requisitos no funcionales (`RNF`) | 5 |
+| Reglas de negocio (`RN`) | 7 |
+| **Total** | **29** |

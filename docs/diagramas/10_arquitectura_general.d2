@@ -1,0 +1,49 @@
+# Compilar con: d2 --layout elk 10_arquitectura_general.d2 10_arquitectura_general.svg
+direction: right
+
+classes: {
+  fuente: {
+    shape: rectangle
+    style: { fill: "#F2DDF2"; stroke: "#9A73A8"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  proceso: {
+    shape: rectangle
+    style: { fill: "#FFF1C7"; stroke: "#D49B23"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  modulo: {
+    shape: rectangle
+    style: { fill: "#DFF0D8"; stroke: "#79A66E"; stroke-width: 2; font-color: "#1F1F1F"; border-radius: 10 }
+  }
+  artefacto: {
+    shape: page
+    style: { fill: "#E8E8E8"; stroke: "#7A7A7A"; stroke-width: 2; font-color: "#1F1F1F" }
+  }
+  actor: {
+    shape: person
+    style: { fill: "#DCEBFF"; stroke: "#6F91C9"; stroke-width: 2; font-color: "#1F1F1F" }
+  }
+}
+
+fastf1: "FastF1" { class: fuente }
+datos: "Extraccion + dataset" { class: proceso }
+train: "Entrenamiento + CV" { class: proceso }
+scoring: "Anomalias + SHAP" { class: proceso }
+jsons: "JSONs React" { class: artefacto }
+data: "dashboardData.ts" { class: modulo }
+ui: "Componentes React" { class: modulo }
+usuario: "Usuario evaluador" { class: actor }
+
+parquet: "Parquet" { class: artefacto }
+modelos: "Modelos joblib" { class: artefacto }
+
+fastf1 -> datos
+datos -> train
+train -> scoring
+scoring -> jsons: "exporta"
+jsons -> data: "fetch estatico"
+data -> ui
+ui -> usuario
+
+datos -> parquet: "persiste"
+train -> modelos: "persiste"
+modelos -> scoring: "modelo activo"

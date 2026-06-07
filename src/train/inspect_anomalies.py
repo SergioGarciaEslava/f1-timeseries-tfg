@@ -8,14 +8,17 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from src.config import config
+from src.train.artifact_paths import (
+    ANOMALY_SCORES_FILE,
+    FINAL_DATASET_FILE,
+    LAP_SUMMARY_FILE,
+)
 from src.utils import asegurar_directorios, imprimir_fase, crear_nombre_seguro
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-FINAL_DATASET_FILE = config.paths.processed_data_dir / "final_dataset.parquet"
-ANOMALY_SCORES_FILE = config.paths.anomaly_dir / "anomaly_scores.parquet"
-ANOMALY_BY_LAP_FILE = config.paths.anomaly_dir / "anomaly_by_lap.parquet"
+ANOMALY_BY_LAP_FILE = LAP_SUMMARY_FILE
 INSPECTION_SUMMARY_FILE = config.paths.anomaly_dir / "inspected_anomalies_summary.csv"
 ANOMALY_PLOTS_OUTPUT_DIR = config.paths.anomaly_dir / "plots"
 TELEMETRY_COLUMNS = [
@@ -232,13 +235,19 @@ def seleccionar_vueltas_anomalas_principales(
         Un `DataFrame` con el resultado de la operacion.
     """
     if "max_severity" in anomaly_by_lap.columns:
-        ranking = anomaly_by_lap.assign(
-            _severity_rank=anomaly_by_lap["max_severity"].map({"normal": 0, "warning": 1, "high": 2}).fillna(0)
-        ).sort_values(
-            ["_severity_rank", "max_anomaly_score"],
-            ascending=[False, False],
-            kind="mergesort",
-        ).reset_index(drop=True)
+        ranking = (
+            anomaly_by_lap.assign(
+                _severity_rank=anomaly_by_lap["max_severity"]
+                .map({"normal": 0, "warning": 1, "high": 2})
+                .fillna(0)
+            )
+            .sort_values(
+                ["_severity_rank", "max_anomaly_score"],
+                ascending=[False, False],
+                kind="mergesort",
+            )
+            .reset_index(drop=True)
+        )
     else:
         ranking = anomaly_by_lap.sort_values(
             "max_anomaly_score",
@@ -246,42 +255,6 @@ def seleccionar_vueltas_anomalas_principales(
             kind="mergesort",
         ).reset_index(drop=True)
     return ranking.head(int(config.anomaly.plots_top_laps)).copy()
-
-
-def construir_fila_referencia_faltante(target_lap: pd.Series) -> dict[str, object]:
-    """Construye una fila resumen cuando no se encuentra referencia para una vuelta.
-
-    Recibe:
-        target_lap: Fila que describe la vuelta anomala que se quiere inspeccionar.
-
-    Devuelve:
-        Un diccionario con los datos generados.
-    """
-    return {
-        "LapUID": target_lap["LapUID"],
-        "Driver": target_lap["Driver"],
-        "GP": target_lap["GP"],
-        "Year": target_lap["Year"],
-        "mean_anomaly_score": float(target_lap["mean_anomaly_score"]),
-        "max_anomaly_score": float(target_lap["max_anomaly_score"]),
-        "reference_lap_uid": "",
-        "reference_found": False,
-        "reference_mode": "not_found",
-        "reference_year": "",
-        "reference_gp": "",
-        "reference_lap_number": "",
-        "reference_compound": "",
-        "reference_tyre_life": "",
-        "reference_fresh_tyre": "",
-        "reference_stint": "",
-        "reference_match_scope": "not_found",
-        "reference_match_score": "",
-        "track_reference_lap_uid": "",
-        "track_reference_scope": "not_found",
-        "comparison_plot_file": "",
-        "delta_plot_file": "",
-        "track_plot_file": "",
-    }
 
 
 def buscar_vuelta_referencia_trazado(
@@ -842,6 +815,43 @@ def guardar_figura_delta(
     plt.close(figure)
 
 
+def _calcular_transformacion_procrustes(
+    anomaly_points: np.ndarray,
+    reference_points: np.ndarray,
+) -> tuple[np.ndarray, float, np.ndarray, np.ndarray] | None:
+    """Calcula rotacion, escala y centros para alinear referencia contra anomalia."""
+    if len(anomaly_points) < 2 or len(reference_points) < 2:
+        return None
+
+    anomaly_center = anomaly_points.mean(axis=0)
+    reference_center = reference_points.mean(axis=0)
+    anomaly_centered = anomaly_points - anomaly_center
+    reference_centered = reference_points - reference_center
+
+    anomaly_norm = float(np.linalg.norm(anomaly_centered))
+    reference_norm = float(np.linalg.norm(reference_centered))
+    if anomaly_norm == 0.0 or reference_norm == 0.0:
+        return None
+
+    anomaly_normalized = anomaly_centered / anomaly_norm
+    reference_normalized = reference_centered / reference_norm
+    u_matrix, _, vt_matrix = np.linalg.svd(reference_normalized.T @ anomaly_normalized)
+    rotation_matrix = u_matrix @ vt_matrix
+    scale = anomaly_norm / reference_norm
+    return rotation_matrix, scale, reference_center, anomaly_center
+
+
+def _aplicar_transformacion_procrustes(
+    points: np.ndarray,
+    rotation_matrix: np.ndarray,
+    scale: float,
+    reference_center: np.ndarray,
+    anomaly_center: np.ndarray,
+) -> np.ndarray:
+    centered = points - reference_center
+    return centered @ rotation_matrix * scale + anomaly_center
+
+
 def alinear_trazado_referencia(
     aligned_frame: pd.DataFrame,
     track_reference_scope: str = "not_found",
@@ -865,31 +875,26 @@ def alinear_trazado_referencia(
     anomaly_points = valid_rows[["anomaly_X", "anomaly_Y"]].to_numpy(dtype=float)
     reference_points = valid_rows[["reference_X", "reference_Y"]].to_numpy(dtype=float)
 
-    anomaly_center = anomaly_points.mean(axis=0)
-    reference_center = reference_points.mean(axis=0)
-    anomaly_centered = anomaly_points - anomaly_center
-    reference_centered = reference_points - reference_center
-
-    anomaly_norm = float(np.linalg.norm(anomaly_centered))
-    reference_norm = float(np.linalg.norm(reference_centered))
-    if anomaly_norm == 0.0 or reference_norm == 0.0:
+    transform = _calcular_transformacion_procrustes(
+        anomaly_points=anomaly_points,
+        reference_points=reference_points,
+    )
+    if transform is None:
         return plot_frame
-
-    anomaly_normalized = anomaly_centered / anomaly_norm
-    reference_normalized = reference_centered / reference_norm
-    u_matrix, _, vt_matrix = np.linalg.svd(reference_normalized.T @ anomaly_normalized)
-    rotation_matrix = u_matrix @ vt_matrix
+    rotation_matrix, scale, reference_center, anomaly_center = transform
 
     all_reference = plot_frame[["reference_X", "reference_Y"]].to_numpy(dtype=float)
     valid_mask = ~np.isnan(all_reference).any(axis=1)
     if not valid_mask.any():
         return plot_frame
 
-    transformed_reference = (
-        all_reference[valid_mask] - reference_center
-    ) / reference_norm
-    transformed_reference = transformed_reference @ rotation_matrix
-    transformed_reference = transformed_reference * anomaly_norm + anomaly_center
+    transformed_reference = _aplicar_transformacion_procrustes(
+        all_reference[valid_mask],
+        rotation_matrix,
+        scale,
+        reference_center,
+        anomaly_center,
+    )
 
     plot_frame.loc[valid_mask, "reference_plot_X"] = transformed_reference[:, 0]
     plot_frame.loc[valid_mask, "reference_plot_Y"] = transformed_reference[:, 1]
@@ -920,32 +925,23 @@ def transformar_traza_referencia(
     full_reference_points: np.ndarray,
 ) -> np.ndarray | None:
     """Aplica una transformacion de similitud 2D a la traza de referencia."""
-    if (
-        len(anomaly_points) < 2
-        or len(reference_points) < 2
-        or len(full_reference_points) < 2
-    ):
+    if len(full_reference_points) < 2:
         return None
 
-    anomaly_center = anomaly_points.mean(axis=0)
-    reference_center = reference_points.mean(axis=0)
-    anomaly_centered = anomaly_points - anomaly_center
-    reference_centered = reference_points - reference_center
-
-    anomaly_norm = float(np.linalg.norm(anomaly_centered))
-    reference_norm = float(np.linalg.norm(reference_centered))
-    if anomaly_norm == 0.0 or reference_norm == 0.0:
+    transform = _calcular_transformacion_procrustes(
+        anomaly_points=anomaly_points,
+        reference_points=reference_points,
+    )
+    if transform is None:
         return None
-
-    anomaly_normalized = anomaly_centered / anomaly_norm
-    reference_normalized = reference_centered / reference_norm
-    u_matrix, _, vt_matrix = np.linalg.svd(reference_normalized.T @ anomaly_normalized)
-    rotation_matrix = u_matrix @ vt_matrix
-
-    transformed_reference = (full_reference_points - reference_center) / reference_norm
-    transformed_reference = transformed_reference @ rotation_matrix
-    transformed_reference = transformed_reference * anomaly_norm + anomaly_center
-    return transformed_reference
+    rotation_matrix, scale, reference_center, anomaly_center = transform
+    return _aplicar_transformacion_procrustes(
+        full_reference_points,
+        rotation_matrix,
+        scale,
+        reference_center,
+        anomaly_center,
+    )
 
 
 def calcular_error_trazado(

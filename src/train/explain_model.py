@@ -10,8 +10,8 @@ import pandas as pd
 import shap
 
 from src.config import config
+from src.train.artifact_paths import FINAL_DATASET_FILE
 from src.train.data_loading import (
-    FINAL_DATASET_FILE,
     cargar_metadatos_division,
     cargar_tabla_division,
     dividir_por_vuelta,
@@ -40,6 +40,61 @@ _TREE_MODEL_CLASSES = {
     "XGBRegressor",
     "LGBMRegressor",
 }
+
+
+def construir_shap_local_top(
+    shap_values: np.ndarray,
+    top_samples: pd.DataFrame,
+    feature_names: list[str],
+    max_features: int,
+) -> pd.DataFrame:
+    rows: list[dict[str, object]] = []
+    for i in range(len(top_samples)):
+        row = top_samples.iloc[i]
+        for j, feature in enumerate(feature_names):
+            shap_value = float(shap_values[i, j])
+            rows.append(
+                {
+                    "LapUID": row["LapUID"],
+                    "SampleInLap": row["SampleInLap"],
+                    "Year": row.get("Year"),
+                    "GP": row.get("GP"),
+                    "Driver": row.get("Driver"),
+                    "LapNumber": row.get("LapNumber"),
+                    "feature": feature,
+                    "shap_value": shap_value,
+                    "abs_shap_value": abs(shap_value),
+                }
+            )
+    result = pd.DataFrame(rows)
+    result = result.sort_values(
+        ["LapUID", "SampleInLap", "abs_shap_value"],
+        ascending=[True, True, False],
+    )
+    result = result.groupby(["LapUID", "SampleInLap"]).head(max_features).copy()
+    result["rank"] = result.groupby(["LapUID", "SampleInLap"]).cumcount() + 1
+    return result
+
+
+def construir_shap_global(
+    shap_values: np.ndarray,
+    feature_names: list[str],
+    model_name: str,
+    sample_size: int,
+) -> pd.DataFrame:
+    mean_abs_shap = np.mean(np.abs(shap_values), axis=0)
+    mean_shap = np.mean(shap_values, axis=0)
+    result = pd.DataFrame(
+        {
+            "feature": feature_names,
+            "mean_abs_shap": mean_abs_shap,
+            "mean_shap": mean_shap,
+            "model": model_name,
+            "sample_size": sample_size,
+        }
+    )
+    result["rank"] = result["mean_abs_shap"].rank(ascending=False).astype(int)
+    return result.sort_values("rank").reset_index(drop=True)
 
 
 def _crear_explainer(modelo, background: np.ndarray) -> tuple[object, str]:
@@ -81,16 +136,11 @@ def _verificar_prerrequisitos() -> tuple[dict, dict, pd.DataFrame] | None:
     return metadata, contrato, anomalias
 
 
-def _obtener_background_train(contrato: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _obtener_background_train(contrato: dict) -> pd.DataFrame:
     """Muestrea un conjunto aleatorio de train para SHAP global y background."""
-    # Como la extraccion de vueltas completas es pesada, y SHAP solo requiere filas independientes
-    # para el valor base/global, reutilizamos la infraestructura de division por vueltas,
-    # pero limitamos a muy pocas vueltas para no freir la RAM.
     train_laps, _ = dividir_por_vuelta()
     train_meta = cargar_metadatos_division(train_laps)
 
-    # Tomamos unas cuantas vueltas para asegurarnos de tener la cantidad deseada de muestras.
-    # El calculo global es `global_sample_size` (ej 1000). Necesitamos asegurar unas cuantas vueltas para llenarlo.
     filas_objetivo = (
         max(
             config.explainability.global_sample_size,
@@ -100,7 +150,6 @@ def _obtener_background_train(contrato: dict) -> tuple[pd.DataFrame, pd.DataFram
     )
     laps_sample, _ = muestrear_vueltas_por_ano(train_meta, filas_objetivo, "shap")
 
-    # Cargamos las columnas crudas necesarias
     cols_necesarias = list(
         set(
             contrato["training_columns"]
@@ -109,16 +158,15 @@ def _obtener_background_train(contrato: dict) -> tuple[pd.DataFrame, pd.DataFram
     )
     raw_train = cargar_tabla_division(laps_sample, cols_necesarias)
 
-    # Nos quedamos con una submuestra aleatoria exacta para no calcular SHAP sobre todas las filas cargadas
     sample_size = min(len(raw_train), config.explainability.global_sample_size)
     if sample_size == 0:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame()
 
     raw_train_sample = raw_train.sample(
         n=sample_size, random_state=config.explainability.random_state
     )
 
-    return raw_train, raw_train_sample
+    return raw_train_sample
 
 
 def ejecutar_explicabilidad() -> None:
@@ -146,7 +194,7 @@ def ejecutar_explicabilidad() -> None:
     scaler = joblib.load(scaler_path)
 
     print("Cargando muestra global de entrenamiento...")
-    raw_train, raw_train_sample = _obtener_background_train(contrato)
+    raw_train_sample = _obtener_background_train(contrato)
 
     if raw_train_sample.empty:
         print("No se encontraron datos de entrenamiento para background SHAP.")

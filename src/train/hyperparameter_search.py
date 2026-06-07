@@ -6,11 +6,11 @@ import json
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 from src.config import config
 from src.train.models import calcular_metricas, construir_modelo_por_nombre
+from src.train.preprocessing import preparar_variables
 
 OPTUNA_PARAMS_FILE = config.paths.artifacts_dir / "optuna_best_params.json"
 OPTUNA_TRIALS_FILE = config.paths.artifacts_dir / "optuna_trials.csv"
@@ -50,16 +50,14 @@ def espacio_busqueda(trial, model_name: str) -> dict:
 
 
 def ejecutar_optuna(
-    x_all: pd.DataFrame,
-    y_all: pd.Series,
-    groups: np.ndarray,
+    data: pd.DataFrame,
+    folds: list[tuple[np.ndarray, np.ndarray]],
 ) -> dict[str, dict]:
     """Ejecuta Optuna para cada modelo configurado."""
     # Lazy import para no cargar dependencias pesadas cuando run_optuna=False.
     import optuna as _optuna
 
     _optuna.logging.set_verbosity(_optuna.logging.WARNING)
-    n_splits = config.train.cv_n_splits
     best_params: dict[str, dict] = {}
     all_trials: list[pd.DataFrame] = []
 
@@ -68,18 +66,18 @@ def ejecutar_optuna(
 
         def objective(trial, name=model_name):
             params = espacio_busqueda(trial, name)
-            gkf = GroupKFold(n_splits=n_splits)
             rmses: list[float] = []
 
-            for tr_idx, vl_idx in gkf.split(x_all, y_all, groups=groups):
-                scaler = StandardScaler(copy=False)
-                x_tr = scaler.fit_transform(x_all.iloc[tr_idx])
-                x_vl = scaler.transform(x_all.iloc[vl_idx])
-                model = construir_modelo_por_nombre(name, params, len(tr_idx))
-                model.fit(x_tr, y_all.iloc[tr_idx])
-                rmses.append(
-                    calcular_metricas(y_all.iloc[vl_idx], model.predict(x_vl))["RMSE"]
+            for tr_idx, vl_idx in folds:
+                x_tr_df, x_vl_df, y_tr, y_vl, _ = preparar_variables(
+                    data.iloc[tr_idx].copy(), data.iloc[vl_idx].copy()
                 )
+                scaler = StandardScaler(copy=False)
+                x_tr = scaler.fit_transform(x_tr_df)
+                x_vl = scaler.transform(x_vl_df)
+                model = construir_modelo_por_nombre(name, params, len(tr_idx))
+                model.fit(x_tr, y_tr)
+                rmses.append(calcular_metricas(y_vl, model.predict(x_vl))["RMSE"])
 
             return float(np.mean(rmses))
 

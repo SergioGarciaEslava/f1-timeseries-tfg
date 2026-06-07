@@ -27,7 +27,6 @@ share/python-wheels/
 MANIFEST
 /cache/
 .python-version
-uv.lock
 /data/
 # PyInstaller
 #  Usually these files are written by a python script from a template
@@ -37,7 +36,8 @@ uv.lock
 
 .claude
 OPENCODE.md
-
+.agents/
+docs/
 # Installer logs
 pip-log.txt
 pip-delete-this-directory.txt
@@ -216,5 +216,10 @@ __marimo__/
 AGENTS.md
 GEMINI.md
 .codex
-docs/
 node_modules/
+
+# Local one-shot debug scripts and LLM context dumps
+repomix-output.xml
+TFG.zip
+/fix_*.py
+/test_*.py
