@@ -17,6 +17,9 @@ from src.utils import asegurar_directorios, imprimir_fase, crear_nombre_seguro
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
+
+from src.viz import style
 
 ANOMALY_BY_LAP_FILE = LAP_SUMMARY_FILE
 INSPECTION_SUMMARY_FILE = config.paths.anomaly_dir / "inspected_anomalies_summary.csv"
@@ -721,29 +724,50 @@ def guardar_figura_principal(
         ("Throttle", "Throttle (%)"),
         ("Brake", "Brake"),
         ("RPM", "RPM"),
-        ("anomaly_score", "Anomaly score"),
+        ("anomaly_score", "Score de anomalía"),
     ]
 
-    figure, axes = plt.subplots(len(metric_rows), 1, figsize=(14, 16), sharex=True)
+    figure, axes = plt.subplots(
+        len(metric_rows), 1, figsize=style.FIGSIZE_STACK, sharex=True
+    )
+
+    # Banda tenue centrada en la distancia con mayor score de anomalia, comun a
+    # todos los paneles, para situar visualmente la region mas anomala.
+    score_series = aligned_frame.get("anomaly_anomaly_score")
+    peak_distance = None
+    if score_series is not None and score_series.notna().any():
+        peak_distance = float(aligned_frame.loc[score_series.idxmax(), "Distance"])
+        distance_span = float(
+            aligned_frame["Distance"].max() - aligned_frame["Distance"].min()
+        )
+        band_half_width = max(distance_span * 0.015, 1.0)
 
     for axis, (metric_name, axis_label) in zip(axes, metric_rows):
+        if peak_distance is not None:
+            axis.axvspan(
+                peak_distance - band_half_width,
+                peak_distance + band_half_width,
+                color=style.COLOR_HIGHLIGHT,
+                alpha=0.12,
+                zorder=0,
+                label="_nolegend_",
+            )
         axis.plot(
             aligned_frame["Distance"],
             aligned_frame[f"anomaly_{metric_name}"],
-            label=f"Anomalous lap {target_lap['LapUID']}",
+            label=f"Vuelta anómala {target_lap['LapUID']}",
             linewidth=1.8,
-            color="#c0392b",
+            color=style.COLOR_ANOMALY,
         )
         axis.plot(
             aligned_frame["Distance"],
             aligned_frame[f"reference_{metric_name}"],
-            label=f"Reference lap {reference_lap['LapUID']}",
+            label=f"Vuelta de referencia {reference_lap['LapUID']}",
             linewidth=1.5,
-            color="#34495e",
+            color=style.COLOR_REFERENCE,
             alpha=0.9,
         )
         axis.set_ylabel(axis_label)
-        axis.grid(alpha=0.25)
 
     reference_context = []
     for label, column_name in [
@@ -757,7 +781,7 @@ def guardar_figura_principal(
             reference_context.append(f"{label}={value}")
 
     title_lines = [
-        "Anomalous lap vs reference lap",
+        "Vuelta anómala frente a vuelta de referencia",
         (
             f"Driver={target_lap['Driver']} | GP={target_lap['GP']} | Year={target_lap['Year']} | "
             f"reference_scope={reference_mode}"
@@ -767,12 +791,16 @@ def guardar_figura_principal(
         title_lines.append(" | ".join(reference_context))
 
     axes[0].set_title("\n".join(title_lines))
-    axes[-1].set_xlabel("Distance")
-    axes[0].legend(loc="upper right")
+    axes[-1].set_xlabel("Distancia (m)")
+
+    handles, labels = axes[0].get_legend_handles_labels()
+    if peak_distance is not None:
+        handles.append(Patch(color=style.COLOR_HIGHLIGHT, alpha=0.12))
+        labels.append("Región de score máximo")
+    axes[0].legend(handles, labels, loc="upper right")
 
     figure.tight_layout()
-    figure.savefig(output_path, dpi=150, bbox_inches="tight")
-    plt.close(figure)
+    style.finalize(figure, output_path)
 
 
 def guardar_figura_delta(
@@ -789,30 +817,34 @@ def guardar_figura_delta(
         No devuelve ningun valor.
     """
     metric_rows = [
-        ("speed_delta", "Speed delta"),
-        ("throttle_delta", "Throttle delta"),
-        ("brake_delta", "Brake delta"),
+        ("speed_delta", "Δ Speed (km/h)"),
+        ("throttle_delta", "Δ Throttle (%)"),
+        ("brake_delta", "Δ Brake"),
     ]
 
-    figure, axes = plt.subplots(len(metric_rows), 1, figsize=(14, 10), sharex=True)
+    figure, axes = plt.subplots(
+        len(metric_rows), 1, figsize=style.FIGSIZE_STACK_SMALL, sharex=True
+    )
 
     for axis, (column_name, axis_label) in zip(axes, metric_rows):
         axis.plot(
             aligned_frame["Distance"],
             aligned_frame[column_name],
             linewidth=1.6,
-            color="#d35400",
+            color=style.COLOR_PRIMARY,
         )
-        axis.axhline(0.0, color="black", linewidth=0.9, linestyle="--", alpha=0.7)
+        axis.axhline(
+            0.0, color=style.COLOR_ZERO_LINE, linewidth=0.9, linestyle="--", alpha=0.7
+        )
         axis.set_ylabel(axis_label)
-        axis.grid(alpha=0.25)
 
-    axes[0].set_title(f"Telemetry deltas for {target_lap['LapUID']}")
-    axes[-1].set_xlabel("Distance")
+    axes[0].set_title(
+        f"Deltas de telemetría (anómala − referencia): {target_lap['LapUID']}"
+    )
+    axes[-1].set_xlabel("Distancia (m)")
 
     figure.tight_layout()
-    figure.savefig(output_path, dpi=150, bbox_inches="tight")
-    plt.close(figure)
+    style.finalize(figure, output_path)
 
 
 def _calcular_transformacion_procrustes(
@@ -1043,34 +1075,61 @@ def guardar_figura_trazado(
     if anomaly_track_frame.empty or reference_track_frame.empty:
         return False
 
-    figure, axis = plt.subplots(figsize=(10, 8))
+    scores = anomaly_track_frame["anomaly_score"].to_numpy(dtype=float)
+    score_min = float(np.nanmin(scores))
+    score_max = float(np.nanmax(scores))
+    # Tamano creciente con el score: los puntos de score bajo se hacen pequenos
+    # (y en viridis quedan en tono morado, no negro) para que el cluster de
+    # score alto destaque sobre el fondo y la traza de referencia.
+    if score_max > score_min:
+        normalized = (scores - score_min) / (score_max - score_min)
+    else:
+        normalized = np.zeros_like(scores)
+    sizes = 8 + normalized * 70
+
+    figure, axis = plt.subplots(figsize=style.FIGSIZE_TRACK)
     axis.plot(
         reference_track_frame["reference_plot_X"],
         reference_track_frame["reference_plot_Y"],
-        color="#95a5a6",
+        color=style.COLOR_REFERENCE,
         linewidth=1.4,
         alpha=0.9,
-        label="Reference trace",
+        label="Traza de referencia",
     )
     scatter = axis.scatter(
         anomaly_track_frame["X"],
         anomaly_track_frame["Y"],
-        c=anomaly_track_frame["anomaly_score"],
-        cmap="inferno",
-        s=18,
-        label="Anomalous trace",
+        c=scores,
+        cmap=style.CMAP_SEQUENTIAL,
+        s=sizes,
+        alpha=0.9,
+        edgecolors="none",
+        zorder=3,
+        label="Traza anómala",
     )
-    axis.set_title(f"Track view colored by anomaly score: {target_lap['LapUID']}")
+
+    peak_index = int(np.nanargmax(scores))
+    axis.scatter(
+        anomaly_track_frame["X"].iloc[peak_index],
+        anomaly_track_frame["Y"].iloc[peak_index],
+        marker="*",
+        s=320,
+        facecolor="none",
+        edgecolor=style.COLOR_HIGHLIGHT,
+        linewidths=2.0,
+        zorder=5,
+        label=f"Score máximo = {score_max:.1f}",
+    )
+
+    axis.set_title(f"Trazado coloreado por score de anomalía: {target_lap['LapUID']}")
     axis.set_xlabel("X")
     axis.set_ylabel("Y")
     axis.set_aspect("equal", adjustable="box")
-    axis.grid(alpha=0.15)
     axis.legend(loc="best")
-    figure.colorbar(scatter, ax=axis, label="Anomaly score")
+    figure.colorbar(scatter, ax=axis, label="Score de anomalía")
 
     figure.tight_layout()
-    figure.savefig(output_path, dpi=150, bbox_inches="tight")
-    plt.close(figure)
+    style.finalize(figure, output_path)
     return True
 
 
@@ -1236,6 +1295,7 @@ def ejecutar_inspeccion_anomalias() -> None:
         No devuelve ningun valor.
     """
     imprimir_fase("PHASE 8 - VISUAL ANOMALY INSPECTION")
+    style.apply_style()
 
     input_tables = cargar_tablas_entrada()
     if input_tables is None:
@@ -1274,6 +1334,7 @@ def ejecutar_inspeccion_anomalias() -> None:
                 "TyreLife",
                 "FreshTyre",
                 "max_severity",
+                "anomaly_rate",
             ]
         ],
         on="LapUID",

@@ -29,8 +29,8 @@ SHAP_GLOBAL_FILE = config.paths.artifacts_dir / "explainability" / "shap_global.
 SHAP_SUMMARY_FILE = config.paths.artifacts_dir / "explainability" / "shap_summary.json"
 
 
-# Modelos basados en arboles soportados por shap.TreeExplainer. El resto
-# (p.ej. LinearRegression) necesita un explainer distinto o TreeExplainer falla.
+# Modelos basados en arboles soportados por shap.TreeExplainer. El modelo
+# ganador siempre es uno de estos; cualquier otro tipo provoca un ValueError.
 _TREE_MODEL_CLASSES = {
     "RandomForestRegressor",
     "DecisionTreeRegressor",
@@ -97,16 +97,21 @@ def construir_shap_global(
     return result.sort_values("rank").reset_index(drop=True)
 
 
-def _crear_explainer(modelo, background: np.ndarray) -> tuple[object, str]:
-    """Elige el explainer SHAP segun el tipo de modelo seleccionado.
+def _crear_explainer(modelo) -> tuple[object, str]:
+    """Crea el TreeExplainer SHAP para el modelo seleccionado.
 
-    TreeExplainer falla si el mejor modelo no es tree-based (p.ej. LinearRegression),
-    asi que para esos casos usamos LinearExplainer con la muestra global como background.
+    El modelo ganador siempre es tree-based: Optuna solo optimiza RandomForest,
+    HistGradientBoosting, XGBoost y LightGBM, y la regresion lineal es un baseline
+    que nunca gana la seleccion. Si llegara un modelo no soportado lo senalamos en
+    vez de degradar a otro explainer silenciosamente.
     """
     nombre_clase = type(modelo).__name__
-    if nombre_clase in _TREE_MODEL_CLASSES:
-        return shap.TreeExplainer(modelo), "TreeExplainer"
-    return shap.LinearExplainer(modelo, background), "LinearExplainer"
+    if nombre_clase not in _TREE_MODEL_CLASSES:
+        raise ValueError(
+            f"Solo se admiten modelos de arbol para SHAP (TreeExplainer); recibido "
+            f"'{nombre_clase}'. Modelos soportados: {sorted(_TREE_MODEL_CLASSES)}."
+        )
+    return shap.TreeExplainer(modelo), "TreeExplainer"
 
 
 def _verificar_prerrequisitos() -> tuple[dict, dict, pd.DataFrame] | None:
@@ -204,7 +209,7 @@ def ejecutar_explicabilidad() -> None:
     X_global_reconstruido = reconstruir_matriz_features(raw_train_sample, contrato)
     X_global_escalado = scaler.transform(X_global_reconstruido)
 
-    explainer, explainer_name = _crear_explainer(modelo, X_global_escalado)
+    explainer, explainer_name = _crear_explainer(modelo)
     print(f"Iniciando {explainer_name} para {best_model_name}...")
 
     print("Calculando SHAP Global...")

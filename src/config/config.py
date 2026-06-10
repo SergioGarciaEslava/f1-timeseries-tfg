@@ -33,13 +33,12 @@ class PathConfig:
 
 @dataclass
 class PipelineConfig:
-    flow_version: str = "1.0.0"
     run_extract_phase: bool = False
     run_build_base_phase: bool = False
     run_tsfel_selection_phase: bool = False
     run_build_final_phase: bool = False
     run_train_phase: bool = False
-    run_evaluation_phase: bool = False
+    run_evaluation_phase: bool = True
     run_anomaly_detection_phase: bool = True
     run_inspect_anomaly_phase: bool = True
     run_explainability: bool = True
@@ -99,20 +98,26 @@ class TrainConfig:
     target_column: str = "y_delta_d_1s"
     test_lap_ratio: float = 0.20
     random_state: int = 42
-    train_max_rows: Optional[int] = 500_000
-    test_max_rows: Optional[int] = 125_000
-    cv_max_rows: Optional[int] = 100_000
+    train_max_rows: Optional[int] = 1000000
+    test_max_rows: Optional[int] = 500000
+    cv_max_rows: Optional[int] = 500000
     cv_n_splits: int = 5
     random_forest_n_estimators: int = 150
     random_forest_max_depth: int = 14
     random_forest_max_samples: Optional[int] = None
     random_forest_n_jobs: int = 4
     decision_tree_max_depth: int = 12
+    # Si la diferencia relativa en RMSE CV de Optuna entre los mejores modelos
+    # es menor que este umbral, se considera empate tecnico y se desempata con
+    # el RMSE de test (comparacion unica entre candidatos ya tuneados).
+    selection_tie_threshold: float = 0.01
     # run_cv, run_optuna y run_anomaly_detection son subfases del entrenamiento,
     # no fases del pipeline global.
     run_cv: bool = True
     run_optuna: bool = True
-    run_anomaly_detection: bool = True
+    # False: el scoring lo hace la fase run_anomaly_detection_phase del pipeline;
+    # con ambos activos el dataset completo se puntuaria dos veces.
+    run_anomaly_detection: bool = False
 
 
 @dataclass
@@ -125,7 +130,7 @@ class OptunaConfig:
             "LightGBM",
         ]
     )
-    n_trials: int = 8
+    n_trials: int = 12
     # timeout_per_model evita que un modelo lento bloquee el resto del estudio.
     timeout_per_model: int = 300
 
@@ -154,7 +159,7 @@ class ExplainabilityConfig:
     top_samples: int = 30
     max_features_per_sample: int = 8
     background_samples: int = 200
-    global_sample_size: int = 5000
+    global_sample_size: int = 50000
     random_state: int = 42
 
 

@@ -45,20 +45,30 @@ class DataLoadingTsfelSelectionTests(unittest.TestCase):
         self.assertEqual(test_laps, ["L2023B"])
         self.assertNotIn("L2023B", train_laps)
 
-    def test_construir_folds_temporales_valida_solo_vueltas_posteriores(self):
+    def test_construir_folds_groupkfold_no_comparte_lapuid_entre_train_y_val(self):
+        # Varias filas por vuelta: el split debe mantener cada LapUID en un solo lado.
         data = pd.DataFrame(
             {
-                "LapUID": ["L1", "L2", "L3", "L4"],
-                "Year": [2021, 2021, 2022, 2023],
+                "LapUID": [f"L{lap}" for lap in range(5) for _ in range(3)],
+                "Year": [2021] * 15,
             }
         )
 
-        folds = data_loading.construir_folds_temporales(data, n_splits=2)
+        folds = data_loading.construir_folds_groupkfold(data, n_splits=5)
 
-        self.assertEqual(len(folds), 2)
-        first_train, first_val = folds[0]
-        self.assertEqual(data.iloc[first_train]["LapUID"].tolist(), ["L1", "L2"])
-        self.assertEqual(data.iloc[first_val]["LapUID"].tolist(), ["L3"])
+        self.assertEqual(len(folds), 5)
+        for train_idx, val_idx in folds:
+            train_laps = set(data.iloc[train_idx]["LapUID"])
+            val_laps = set(data.iloc[val_idx]["LapUID"])
+            self.assertEqual(train_laps & val_laps, set())
+            self.assertGreater(len(val_idx), 0)
+
+    def test_construir_folds_groupkfold_reduce_splits_si_faltan_vueltas(self):
+        data = pd.DataFrame({"LapUID": ["L1", "L2", "L3"], "Year": [2021] * 3})
+
+        folds = data_loading.construir_folds_groupkfold(data, n_splits=5)
+
+        self.assertEqual(len(folds), 3)
 
 
 if __name__ == "__main__":

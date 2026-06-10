@@ -74,7 +74,6 @@ def construir_dataset_final() -> Path | None:
     phase_mode = "PARALLEL" if use_parallel else "SEQUENTIAL"
 
     imprimir_fase(f"PHASE 4 - BUILD FINAL DATASET ({phase_mode})")
-    print(f"flow_version: {config.pipeline.flow_version}")
     print(
         f"Parametros: window_seconds={config.tsfel.window_seconds} | "
         f"step={config.tsfel.step} | sample_rate_hz={config.signal.sample_rate_hz} | "

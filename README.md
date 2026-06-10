@@ -136,13 +136,7 @@ flowchart TD
 | `build_final_dataset.py` | Fase 4. Aplica TSFEL al dataset base y persiste el dataset final. |
 | `parquet_io.py` | Escritura/lectura incremental de parquet por bloques de vuelta. |
 | `splitting.py` | Split cronológico train/test por vueltas completas (`LapUID`). |
-| `_summary.py` | Helper para escribir JSONs de resumen con `meta` (`flow_version`, timestamp y snapshot de config). |
-
-### `flow_version`
-
-`flow_version` vive en `config.pipeline` (`src/config/config.py`). Se incluye en los JSONs de resumen para que cada artefacto sea trazable a una versión metodológica concreta.
-
-Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventanas, criterios de limpieza o política de selección de features.
+| `_summary.py` | Helper para escribir JSONs de resumen con `meta` (timestamp y snapshot de config). |
 
 - `src/train/data_loading.py`
   - Divide train/test cronológicamente por `LapUID`.
@@ -159,15 +153,18 @@ Se debe incrementar cuando cambie algo metodológico: frecuencia, target, ventan
   - Carga modelos guardados y aplica predicción con el scaler persistido.
 
 - `src/train/cross_validation.py`
-  - Ejecuta folds temporales expansivos agrupados por vuelta. No usa `GroupKFold`.
+  - Ejecuta `GroupKFold` agrupado por vuelta (`LapUID`): ninguna vuelta cae a la vez en train y validación del mismo pliegue. Determinista (sin `shuffle` ni `random_state`).
 
 - `src/train/hyperparameter_search.py`
   - Define `espacio_busqueda(trial, model_name)`.
-  - Ejecuta Optuna con los mismos folds temporales expansivos y guarda mejores parámetros y trials.
+  - Ejecuta Optuna con los mismos folds `GroupKFold` y guarda mejores parámetros y trials.
 
 - `src/train/train_baseline.py`
   - Orquesta split, CV, Optuna, entrenamiento final y evaluación en test.
   - Entrena modelos finales y guarda métricas, predicciones y modelos.
+  - Selecciona el modelo final por RMSE de CV de Optuna; si la diferencia relativa
+    entre los mejores es menor que `train.selection_tie_threshold` (1 % por defecto)
+    se considera empate técnico y desempata por RMSE de test (`RMSE_test_tiebreak`).
   - Expone una fase independiente para regenerar anomalías desde artefactos guardados.
 
 - `src/train/detect_anomalies.py`
@@ -280,12 +277,17 @@ train.random_forest_max_depth
 train.random_forest_max_samples
 train.random_forest_n_jobs
 train.decision_tree_max_depth
+train.selection_tie_threshold
 train.run_cv
 train.run_optuna
 train.run_anomaly_detection
 ```
 
 `train_max_rows`, `test_max_rows` y `cv_max_rows` limitan filas mediante selección de vueltas completas. El split sigue siendo por `LapUID`.
+
+`selection_tie_threshold` define el empate técnico en la selección del modelo final:
+si la diferencia relativa de RMSE de CV de Optuna entre los mejores modelos es menor
+que este umbral, gana el de menor RMSE en test.
 
 Valores actuales para iteración rápida reproducible:
 
@@ -307,7 +309,7 @@ optuna.n_trials
 optuna.timeout_per_model
 ```
 
-`hyperparameter_search.py` define los rangos y crea los estudios Optuna. Evalúa con folds temporales por vuelta y guarda:
+`hyperparameter_search.py` define los rangos y crea los estudios Optuna. Evalúa con folds `GroupKFold` por vuelta y guarda:
 
 - `data/artifacts/optuna_best_params.json`
 - `data/artifacts/optuna_trials.csv`
@@ -484,13 +486,13 @@ Este modo afecta a extracción y construcción de datasets. No reconstruye artef
 2. calcula split train/test cronológico por `LapUID`;
 3. muestrea vueltas completas si `train_max_rows`, `test_max_rows` o `cv_max_rows` lo requieren;
 4. guarda `train_test_laps.json`;
-5. ejecuta CV temporal expansiva por vuelta si `train.run_cv=True`;
-6. ejecuta Optuna sobre esos mismos folds temporales si `train.run_optuna=True`;
+5. ejecuta CV `GroupKFold` agrupada por vuelta si `train.run_cv=True`;
+6. ejecuta Optuna sobre esos mismos folds `GroupKFold` si `train.run_optuna=True`;
 7. carga train/test ya recortados;
 8. prepara features, target y metadatos;
 9. entrena todos los modelos configurados en código;
 10. evalúa en test y guarda métricas/predicciones/modelos;
-11. selecciona el mejor modelo por RMSE medio de Optuna o CV temporal (o RMSE de test como fallback si `run_cv=False`);
+11. selecciona el mejor modelo por RMSE medio de Optuna o CV `GroupKFold` (o RMSE de test como fallback si `run_cv=False`);
 12. opcionalmente ejecuta scoring de anomalías si `train.run_anomaly_detection=True`.
 
 Para regenerar anomalías sin reentrenar, activar:
@@ -634,7 +636,7 @@ Estas medidas no hacen barato el pipeline completo. Hacen que sea ejecutable en 
 - SHAP explica contribuciones al output del modelo, no causalidad física.
 - `shap_local.parquet` solo cubre las top anomalías configuradas, no todas las muestras.
 - El resultado depende del modelo y del subconjunto de vueltas usado para entrenar.
-- La validación se agrupa por vuelta (`LapUID`) y usa cortes temporales expansivos. Sigue siendo una validación offline sobre datos históricos, no una simulación completa de producción en directo.
+- La validación se agrupa por vuelta (`LapUID`) con `GroupKFold`: ninguna vuelta se reparte entre train y validación, pero los pliegues no respetan el orden temporal entre vueltas (a diferencia del hold-out train/test, que sí es cronológico con test = última temporada). Sigue siendo una validación offline sobre datos históricos, no una simulación completa de producción en directo.
 - La inspección visual depende de encontrar una vuelta de referencia razonable.
 - El umbral de anomalía es global: se calcula como cuantil 0.99 sobre los residuos de train sin diferenciar contexto. En zonas de baja velocidad el error absoluto es naturalmente menor, así que el threshold único sobre-flaggea anomalías en secciones complejas (curvas, frenadas) e infra-flaggealas en secciones simples (rectas largas).
 

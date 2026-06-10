@@ -7,8 +7,11 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
+from sklearn.linear_model import LinearRegression
+from sklearn.tree import DecisionTreeRegressor
 
 from src.config import config
+from src.train.explain_model import _crear_explainer
 
 
 class TestExplainModel(unittest.TestCase):
@@ -141,6 +144,25 @@ class TestExplainModel(unittest.TestCase):
         self.assertEqual(rank_3["feature"], "F2")
         self.assertEqual(rank_3["mean_abs_shap"], 2.0)
         self.assertEqual(rank_3["mean_shap"], -2.0)
+
+
+class TestCrearExplainer(unittest.TestCase):
+    def test_modelo_arbol_usa_tree_explainer(self):
+        """Un modelo tree-based debe resolverse a TreeExplainer."""
+        X = np.array([[0.0], [1.0], [2.0], [3.0]])
+        y = np.array([0.0, 1.0, 2.0, 3.0])
+        modelo = DecisionTreeRegressor(max_depth=2).fit(X, y)
+
+        explainer, nombre = _crear_explainer(modelo)
+
+        self.assertEqual(nombre, "TreeExplainer")
+        self.assertIsNotNone(explainer)
+
+    def test_modelo_no_arbol_lanza_value_error(self):
+        """Un modelo no tree-based (p.ej. LinearRegression) debe lanzar ValueError."""
+        modelo = LinearRegression()
+        with self.assertRaises(ValueError):
+            _crear_explainer(modelo)
 
 
 if __name__ == "__main__":

@@ -12,14 +12,13 @@ from src.config import config
 
 
 def construir_meta(phase: str, scopes: list[str]) -> dict[str, Any]:
-    """Construye el bloque meta con flow_version, timestamp y snapshot de config."""
+    """Construye el bloque meta con timestamp y snapshot de config."""
     snapshot: dict[str, Any] = {}
     for scope in scopes:
         instance = getattr(config, scope)
         snapshot[scope] = _serializable(asdict(instance))
 
     return {
-        "flow_version": config.pipeline.flow_version,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "phase": phase,
         "config_snapshot": snapshot,

@@ -32,6 +32,67 @@ class TrainBaselineTests(unittest.TestCase):
             self.assertEqual(metric, "RMSE_CV_optuna")
             self.assertAlmostEqual(value, 2.1)
 
+    def test_seleccionar_mejor_modelo_desempata_con_test_si_optuna_empata(self):
+        with (
+            patch.object(train_baseline.config.train, "run_optuna", True),
+            patch.object(train_baseline.config.train, "run_cv", True),
+            patch.object(train_baseline.config.train, "selection_tie_threshold", 0.01),
+        ):
+            best_params = {
+                "RandomForest": {"best_rmse_cv": 1.68},
+                "XGBoost": {"best_rmse_cv": 1.3080},
+                "LightGBM": {"best_rmse_cv": 1.3139},
+            }
+            metrics_df = pd.DataFrame(
+                {
+                    "model": ["LightGBM", "XGBoost", "RandomForest"],
+                    "RMSE": [1.4394, 1.4948, 1.6879],
+                }
+            )
+            name, metric, value = train_baseline._seleccionar_mejor_modelo(
+                best_params, pd.DataFrame(), metrics_df
+            )
+            self.assertEqual(name, "LightGBM")
+            self.assertEqual(metric, "RMSE_test_tiebreak")
+            self.assertAlmostEqual(value, 1.4394)
+
+    def test_seleccionar_mejor_modelo_no_desempata_si_optuna_gana_claro(self):
+        with (
+            patch.object(train_baseline.config.train, "run_optuna", True),
+            patch.object(train_baseline.config.train, "run_cv", True),
+            patch.object(train_baseline.config.train, "selection_tie_threshold", 0.01),
+        ):
+            best_params = {
+                "XGBoost": {"best_rmse_cv": 1.10},
+                "LightGBM": {"best_rmse_cv": 1.31},
+            }
+            metrics_df = pd.DataFrame(
+                {"model": ["LightGBM", "XGBoost"], "RMSE": [1.43, 1.49]}
+            )
+            name, metric, value = train_baseline._seleccionar_mejor_modelo(
+                best_params, pd.DataFrame(), metrics_df
+            )
+            self.assertEqual(name, "XGBoost")
+            self.assertEqual(metric, "RMSE_CV_optuna")
+            self.assertAlmostEqual(value, 1.10)
+
+    def test_seleccionar_mejor_modelo_empate_sin_metricas_test_usa_optuna(self):
+        with (
+            patch.object(train_baseline.config.train, "run_optuna", True),
+            patch.object(train_baseline.config.train, "run_cv", True),
+            patch.object(train_baseline.config.train, "selection_tie_threshold", 0.01),
+        ):
+            best_params = {
+                "XGBoost": {"best_rmse_cv": 1.3080},
+                "LightGBM": {"best_rmse_cv": 1.3139},
+            }
+            name, metric, value = train_baseline._seleccionar_mejor_modelo(
+                best_params, pd.DataFrame(), pd.DataFrame()
+            )
+            self.assertEqual(name, "XGBoost")
+            self.assertEqual(metric, "RMSE_CV_optuna")
+            self.assertAlmostEqual(value, 1.3080)
+
     def test_seleccionar_mejor_modelo_cv_clasico_gana_cuando_optuna_inactivo(self):
         with (
             patch.object(train_baseline.config.train, "run_optuna", False),

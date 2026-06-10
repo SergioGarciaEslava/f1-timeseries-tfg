@@ -7,6 +7,7 @@ import json
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+from sklearn.model_selection import GroupKFold
 
 from src.config import config
 from src.data.splitting import split_lap_ids
@@ -81,27 +82,18 @@ def dividir_por_vuelta() -> tuple[list[str], list[str]]:
     return split_lap_ids(lap_metadata)
 
 
-def construir_folds_temporales(
+def construir_folds_groupkfold(
     data: pd.DataFrame, n_splits: int
 ) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Crea folds expansivos por vuelta, siempre validando contra vueltas posteriores."""
-    laps = (
-        data[["LapUID", "Year"]]
-        .drop_duplicates("LapUID")
-        .sort_values(["Year", "LapUID"], kind="mergesort")["LapUID"]
-        .to_numpy()
-    )
-    if len(laps) < 2:
+    """Crea folds GroupKFold por LapUID: ninguna vuelta cae a la vez en train y val."""
+    # GroupKFold es determinista (sin shuffle ni random_state): conserva la
+    # reproducibilidad mientras garantiza que cada vuelta completa queda en un solo pliegue.
+    groups = data["LapUID"].to_numpy()
+    n_groups = pd.unique(groups).size
+    if n_groups < 2:
         return []
-    chunks = np.array_split(laps, min(n_splits, len(laps) - 1) + 1)
-    folds = []
-    for index in range(1, len(chunks)):
-        train_laps = set(np.concatenate(chunks[:index]))
-        val_laps = set(chunks[index])
-        train_idx = np.flatnonzero(data["LapUID"].isin(train_laps).to_numpy())
-        val_idx = np.flatnonzero(data["LapUID"].isin(val_laps).to_numpy())
-        folds.append((train_idx, val_idx))
-    return folds
+    splits = min(n_splits, n_groups)
+    return list(GroupKFold(n_splits=splits).split(data, groups=groups))
 
 
 def guardar_informacion_division(

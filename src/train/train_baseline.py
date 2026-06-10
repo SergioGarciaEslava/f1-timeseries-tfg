@@ -20,11 +20,11 @@ from src.train.artifact_paths import (
     PREDICTIONS_FILE,
     SPLIT_INFO_FILE,
 )
-from src.train.cross_validation import validar_con_folds_temporales
+from src.train.cross_validation import validar_con_folds_agrupados
 from src.train.data_loading import (
     cargar_metadatos_division,
     cargar_tabla_division,
-    construir_folds_temporales,
+    construir_folds_groupkfold,
     dividir_por_vuelta,
     guardar_informacion_division,
     muestrear_vueltas_por_ano,
@@ -59,7 +59,12 @@ def _seleccionar_mejor_modelo(
     cv_df: pd.DataFrame,
     metrics_df: pd.DataFrame,
 ) -> tuple[str, str, float]:
-    """Elige el mejor modelo priorizando CV de Optuna > CV clásico > test set."""
+    """Elige el mejor modelo priorizando CV de Optuna > CV clásico > test set.
+
+    Si los mejores modelos empatan en la CV de Optuna (diferencia relativa menor
+    que selection_tie_threshold), el desempate se hace con el RMSE de test: una
+    diferencia inferior al ruido entre folds no justifica la eleccion por si sola.
+    """
     if config.train.run_optuna and best_params:
         optuna_scores = {
             name: info["best_rmse_cv"]
@@ -68,7 +73,21 @@ def _seleccionar_mejor_modelo(
         }
         if optuna_scores:
             best_model_name = min(optuna_scores, key=optuna_scores.get)
-            return best_model_name, "RMSE_CV_optuna", optuna_scores[best_model_name]
+            best_score = optuna_scores[best_model_name]
+            tie_limit = best_score * (1 + config.train.selection_tie_threshold)
+            tied_models = {
+                name for name, score in optuna_scores.items() if score <= tie_limit
+            }
+            if len(tied_models) > 1 and not metrics_df.empty:
+                tied_metrics = metrics_df[metrics_df["model"].isin(tied_models)]
+                if not tied_metrics.empty:
+                    winner = tied_metrics.sort_values("RMSE").iloc[0]
+                    return (
+                        str(winner["model"]),
+                        "RMSE_test_tiebreak",
+                        float(winner["RMSE"]),
+                    )
+            return best_model_name, "RMSE_CV_optuna", best_score
 
     if config.train.run_cv and not cv_df.empty:
         cv_rmse_mean = cv_df.groupby("model")["RMSE"].mean()
@@ -230,8 +249,8 @@ def ejecutar_entrenamiento() -> None:
     cv_df = pd.DataFrame()
 
     if config.train.run_cv:
-        print("Ejecutando CV temporal por vuelta...")
-        cv_df = validar_con_folds_temporales(train_meta, training_columns)
+        print("Ejecutando CV agrupada por vuelta (GroupKFold)...")
+        cv_df = validar_con_folds_agrupados(train_meta, training_columns)
         if not cv_df.empty:
             cv_summary = (
                 cv_df.groupby("model")[["MAE", "RMSE", "R2"]]
@@ -260,11 +279,11 @@ def ejecutar_entrenamiento() -> None:
                 "Revisa muestrear_vueltas_por_ano y los seeds."
             )
         cv_data = cargar_tabla_division(cv_laps, training_columns)
-        folds = construir_folds_temporales(cv_data, config.train.cv_n_splits)
+        folds = construir_folds_groupkfold(cv_data, config.train.cv_n_splits)
         if folds:
             best_params = ejecutar_optuna(cv_data, folds)
         else:
-            print("Optuna omitido: no hay suficientes vueltas para CV temporal.")
+            print("Optuna omitido: no hay suficientes vueltas para CV agrupada.")
         del cv_data, folds
         gc.collect()
 
@@ -338,6 +357,7 @@ def ejecutar_entrenamiento() -> None:
 
     print(f"Guardando metadatos del mejor modelo: {best_model_name}")
     model_metadata = {
+        "cv_strategy": "GroupKFold" if config.train.run_cv else "none",
         "best_model_name": best_model_name,
         "best_model_metric": best_model_metric,
         "best_model_metric_value": best_model_metric_value,

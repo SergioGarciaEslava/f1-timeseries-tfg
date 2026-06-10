@@ -33,7 +33,11 @@ MANIFEST
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
-
+/Demotfg
+frontend/.vite/
+skills-lock.json
+/scripts/
+src/viz/
 .claude
 OPENCODE.md
 .agents/

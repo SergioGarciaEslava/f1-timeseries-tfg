@@ -252,7 +252,6 @@ def ejecutar_extraccion() -> None:
         No devuelve ningun valor.
     """
     imprimir_fase("PHASE 1 - EXTRACT DATA")
-    print(f"flow_version: {config.pipeline.flow_version}")
     print(f"Modo de extraccion: {config.extract.run_mode}")
     print(
         f"Parametros: years={config.extract.years} | "

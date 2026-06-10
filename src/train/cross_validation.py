@@ -1,4 +1,4 @@
-"""Validacion cruzada agrupada por vuelta."""
+"""Validacion cruzada agrupada por vuelta (GroupKFold)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from sklearn.preprocessing import StandardScaler
 from src.config import config
 from src.train.data_loading import (
     cargar_tabla_division,
-    construir_folds_temporales,
+    construir_folds_groupkfold,
     muestrear_vueltas_por_ano,
 )
 from src.train.models import (
@@ -21,11 +21,11 @@ from src.train.models import (
 from src.train.preprocessing import preparar_variables
 
 
-def validar_con_folds_temporales(
+def validar_con_folds_agrupados(
     train_metadata: pd.DataFrame,
     training_columns: list[str],
 ) -> pd.DataFrame:
-    """Valida modelos con folds temporales agrupados por LapUID."""
+    """Valida modelos con GroupKFold agrupado por LapUID."""
     n_splits = config.train.cv_n_splits
     cv_laps, cv_rows = muestrear_vueltas_por_ano(
         train_metadata, config.train.cv_max_rows, "cv"
@@ -37,9 +37,9 @@ def validar_con_folds_temporales(
         print("No hay datos para CV.")
         return pd.DataFrame()
 
-    folds = construir_folds_temporales(cv_data, n_splits)
+    folds = construir_folds_groupkfold(cv_data, n_splits)
     if not folds:
-        print("No hay suficientes vueltas para CV temporal.")
+        print("No hay suficientes vueltas para CV agrupada.")
         return pd.DataFrame()
 
     fold_results: list[dict] = []

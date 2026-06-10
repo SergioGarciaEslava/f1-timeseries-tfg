@@ -2,5 +2,12 @@
   "enabledPlugins": {
     "superpowers@superpowers-dev": true,
     "frontend-design@claude-plugins-official": true
+  },
+  "permissions": {
+    "allow": [
+      "Bash(uv run python -m unittest)",
+      "mcp__claude_ai_Google_Drive__search_files",
+      "mcp__claude_ai_Google_Drive__read_file_content"
+    ]
   }
 }
