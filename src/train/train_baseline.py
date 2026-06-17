@@ -19,6 +19,7 @@ from src.train.artifact_paths import (
     METRICS_JSON_FILE,
     PREDICTIONS_FILE,
     SPLIT_INFO_FILE,
+    TRAIN_RESIDUALS_FILE,
 )
 from src.train.cross_validation import validar_con_folds_agrupados
 from src.train.data_loading import (
@@ -118,6 +119,14 @@ def _ejecutar_deteccion_anomalias(
 
     print("\nDetectando anomalias...")
     y_hat_train = predecir_features_modelo(model, x_train)
+
+    # Residuos con signo (predicho - real) para la figura de la fase 6; la
+    # columna `residual` de anomaly_scores.parquet solo guarda el |error|.
+    TRAIN_RESIDUALS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {"prediction_error": (y_hat_train - y_train.to_numpy()).astype("float32")}
+    ).to_parquet(TRAIN_RESIDUALS_FILE, index=False)
+
     train_scores = np.abs(y_train.to_numpy() - y_hat_train)
 
     try:

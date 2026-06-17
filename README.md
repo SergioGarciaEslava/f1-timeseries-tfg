@@ -235,7 +235,7 @@ pipeline.parallel_workers
 
 Optuna sigue siendo una subfase de entrenamiento. La detección de anomalías puede ejecutarse como fase global independiente con `pipeline.run_anomaly_detection_phase=True`, sin repetir CV, Optuna ni entrenamiento.
 
-`pipeline.parallel_workers = 0` deja la fase final en modo secuencial, que es el valor seguro por defecto. Valores mayores que 1 activan el modo paralelo de la fase 4 usando procesos con `spawn`. En modo paralelo, la fase 4 lee `data/interim/base_dataset.parquet` por chunks acotados de vueltas completas para no cargar el dataset base entero en memoria.
+`pipeline.parallel_workers = 4` activa el modo paralelo de la fase 4 usando procesos con `spawn`. En modo paralelo, la fase 4 lee `data/interim/base_dataset.parquet` por chunks acotados de vueltas completas para no cargar el dataset base entero en memoria. Si necesitas reducir consumo de CPU o depurar, usa `pipeline.parallel_workers = 0` para modo secuencial.
 
 ### Extracción y señales
 
@@ -289,12 +289,12 @@ train.run_anomaly_detection
 si la diferencia relativa de RMSE de CV de Optuna entre los mejores modelos es menor
 que este umbral, gana el de menor RMSE en test.
 
-Valores actuales para iteración rápida reproducible:
+Valores actuales:
 
 ```python
-train.train_max_rows = 500_000
-train.test_max_rows = 125_000
-train.cv_max_rows = 100_000
+train.train_max_rows = 1_000_000
+train.test_max_rows = 500_000
+train.cv_max_rows = 500_000
 train.random_forest_n_estimators = 150
 train.random_forest_max_depth = 14
 ```
@@ -314,19 +314,22 @@ optuna.timeout_per_model
 - `data/artifacts/optuna_best_params.json`
 - `data/artifacts/optuna_trials.csv`
 
-Valores actuales para iteración rápida reproducible:
+Valores actuales:
 
 ```python
-optuna.n_trials = 8
-optuna.timeout_per_model = 300
+optuna.n_trials = 12
+optuna.timeout_per_model = 7200  # cap de 2 h por modelo
 ```
+
+`RandomForest` queda fuera de la búsqueda: un solo trial sobre la CV (5 folds,
+~500k filas) tarda ~3.7 h y agotaba el presupuesto de los demás. El cap de 7200 s
+deja a los tres boosters completar sus 12 trials con margen.
 
 ### Anomalías
 
 `AnomalyConfig` controla scoring de anomalias:
 
 ```python
-anomaly.model_name
 anomaly.score_type
 anomaly.threshold_method
 anomaly.threshold_quantile
@@ -371,6 +374,7 @@ El umbral se calcula sobre residuos de train. Esa decisión evita usar informaci
   - `data/artifacts/models/model_metadata.json`
 
 - Anomalías, ejecutadas como Phase 6B con `pipeline.run_anomaly_detection_phase=True` o dentro de Phase 5 si se conserva `train.run_anomaly_detection=True`:
+  - `data/artifacts/evaluation/train_residuals.parquet` (residuos con signo, predicho − real, del modelo final sobre el train muestreado)
   - `data/artifacts/anomaly/anomaly_scores.parquet`
   - `data/artifacts/anomaly/thresholds.json`
   - `data/artifacts/anomaly/top_anomalous_samples.parquet`
@@ -385,9 +389,13 @@ El umbral se calcula sobre residuos de train. Esa decisión evita usar informaci
 
 - Phase 6, evaluación offline:
   - `data/artifacts/evaluation/model_comparison.csv`
-  - `data/artifacts/evaluation/metrics_barplot.png`
+  - `data/artifacts/evaluation/metrics_MAE.png`
+  - `data/artifacts/evaluation/metrics_MSE.png`
+  - `data/artifacts/evaluation/metrics_RMSE.png`
+  - `data/artifacts/evaluation/metrics_R2.png`
   - `data/artifacts/evaluation/real_vs_predicted.png`
   - `data/artifacts/evaluation/residuals_histogram.png`
+  - `data/artifacts/evaluation/residuals_train_histogram.png` (a partir de `train_residuals.parquet`; se omite si el artefacto no existe)
 
 - Phase 7, explicabilidad SHAP:
   - `data/artifacts/explainability/shap_local.parquet`
@@ -521,10 +529,12 @@ El entrenamiento final incluye:
 
 Optuna optimiza por defecto:
 
-- `RandomForest`
 - `HistGradientBoostingRegressor`
 - `XGBoost`
 - `LightGBM`
+
+`RandomForest` se entrena como baseline con los hiperparámetros fijos de
+`TrainConfig`, pero se excluye de Optuna por su coste por trial.
 
 `LinearRegression` y `DecisionTree` quedan como baselines simples y defendibles.
 

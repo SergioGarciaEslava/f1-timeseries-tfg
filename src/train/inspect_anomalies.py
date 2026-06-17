@@ -19,7 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 
-from src.viz import style
+from src.train import plot_style as style
 
 ANOMALY_BY_LAP_FILE = LAP_SUMMARY_FILE
 INSPECTION_SUMMARY_FILE = config.paths.anomaly_dir / "inspected_anomalies_summary.csv"

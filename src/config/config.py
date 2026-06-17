@@ -38,9 +38,9 @@ class PipelineConfig:
     run_tsfel_selection_phase: bool = False
     run_build_final_phase: bool = False
     run_train_phase: bool = False
-    run_evaluation_phase: bool = True
-    run_anomaly_detection_phase: bool = True
-    run_inspect_anomaly_phase: bool = True
+    run_evaluation_phase: bool = False
+    run_anomaly_detection_phase: bool = False
+    run_inspect_anomaly_phase: bool = False
     run_explainability: bool = True
     run_react_export: bool = True
     parallel_workers: int = 4
@@ -113,7 +113,7 @@ class TrainConfig:
     selection_tie_threshold: float = 0.01
     # run_cv, run_optuna y run_anomaly_detection son subfases del entrenamiento,
     # no fases del pipeline global.
-    run_cv: bool = True
+    run_cv: bool = False
     run_optuna: bool = True
     # False: el scoring lo hace la fase run_anomaly_detection_phase del pipeline;
     # con ambos activos el dataset completo se puntuaria dos veces.
@@ -122,17 +122,21 @@ class TrainConfig:
 
 @dataclass
 class OptunaConfig:
+    # RandomForest queda fuera de la busqueda: un solo trial sobre la CV (5 folds,
+    # ~500k filas) tarda ~3.7 h y agota el presupuesto de los demas. Se sigue
+    # entrenando como baseline con los params fijos de TrainConfig.
     models: list = field(
         default_factory=lambda: [
-            "RandomForest",
             "HistGradientBoostingRegressor",
             "XGBoost",
             "LightGBM",
         ]
     )
     n_trials: int = 12
-    # timeout_per_model evita que un modelo lento bloquee el resto del estudio.
-    timeout_per_model: int = 300
+    # Cap por modelo (whichever-first con n_trials). Con ~200-510 s/trial en los
+    # tres boosters, 7200 s deja completar los 12 trials con margen y acota un
+    # modelo que se desboque.
+    timeout_per_model: int = 7200
 
 
 @dataclass

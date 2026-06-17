@@ -2,22 +2,43 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
+from scipy.stats import kurtosis, skew
 
-from src.viz import style  # fija el backend Agg antes de importar pyplot
+from src.train import plot_style as style  # fija el backend Agg antes de pyplot
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 
 from src.config import config
-from src.train.artifact_paths import METRICS_CSV_FILE, PREDICTIONS_FILE
+from src.train.artifact_paths import (
+    METRICS_CSV_FILE,
+    PREDICTIONS_FILE,
+    TRAIN_RESIDUALS_FILE,
+)
 from src.utils import imprimir_fase
 
 SUMMARY_TABLE_FILE = config.paths.evaluation_dir / "model_comparison.csv"
-METRICS_PLOT_FILE = config.paths.evaluation_dir / "metrics_barplot.png"
+MODEL_METADATA_FILE = config.paths.artifacts_dir / "models" / "model_metadata.json"
+# Una figura independiente por metrica (peticion: verlas por separado y legibles).
+METRIC_PLOT_SPECS = [
+    ("MAE", "MAE", "Error (m)", "{:.2f}", False),
+    ("MSE", "MSE", "Error (m²)", "{:.2f}", False),
+    ("RMSE", "RMSE", "Error (m)", "{:.2f}", False),
+    ("R2", "R²", "R²", "{:.4f}", True),
+]
+METRIC_PLOT_FILES = {
+    column: config.paths.evaluation_dir / f"metrics_{column}.png"
+    for column, *_ in METRIC_PLOT_SPECS
+}
 SCATTER_PLOT_FILE = config.paths.evaluation_dir / "real_vs_predicted.png"
 RESIDUAL_PLOT_FILE = config.paths.evaluation_dir / "residuals_histogram.png"
+TRAIN_RESIDUALS_PLOT_FILE = (
+    config.paths.evaluation_dir / "residuals_train_histogram.png"
+)
 
 # Muestras de coche parado (Real ~ 0): el target y_delta_d_1s ~ 0 forma una
 # franja vertical que ensucia el scatter. Se filtran SOLO en el grafico de
@@ -25,8 +46,17 @@ RESIDUAL_PLOT_FILE = config.paths.evaluation_dir / "residuals_histogram.png"
 STATIONARY_THRESHOLD_M = 1.0
 
 
+def _leer_modelo_final() -> str:
+    """Lee el modelo seleccionado del metadata para resaltarlo en las figuras."""
+    try:
+        with open(MODEL_METADATA_FILE, encoding="utf-8") as file:
+            return json.load(file).get("best_model_name", style.FINAL_MODEL_LABEL)
+    except (OSError, json.JSONDecodeError):
+        return style.FINAL_MODEL_LABEL
+
+
 def crear_grafico_metricas(metrics: pd.DataFrame) -> None:
-    """Crea graficos de barras para MAE, RMSE y R2 por modelo.
+    """Crea una figura de barras independiente por metrica (MAE, MSE, RMSE, R2).
 
     Recibe:
         metrics: Tabla con metricas agregadas por modelo.
@@ -34,45 +64,38 @@ def crear_grafico_metricas(metrics: pd.DataFrame) -> None:
     Devuelve:
         No devuelve ningun valor.
     """
+    final_label = _leer_modelo_final()
     labels = [style.short_label(m) for m in metrics["model"]]
-    colors = style.bar_colors(metrics["model"])
+    colors = style.bar_colors(metrics["model"], final_label)
     positions = np.arange(len(metrics))
+    legend_handles = [
+        Patch(
+            color=style.COLOR_HIGHLIGHT,
+            label=f"{style.short_label(final_label)} (modelo final)",
+        ),
+        Patch(color=style.COLOR_PRIMARY, label="Otros modelos"),
+    ]
 
-    fig, axes = plt.subplots(1, 3, figsize=style.FIGSIZE_METRICS)
-
-    for axis, column, axis_label in [
-        (axes[0], "MAE", "Error (m)"),
-        (axes[1], "RMSE", "Error (m)"),
-    ]:
-        bars = axis.bar(positions, metrics[column], color=colors)
-        axis.set_title(column)
+    for column, title, axis_label, fmt, is_r2 in METRIC_PLOT_SPECS:
+        if column not in metrics.columns:
+            continue
+        values = metrics[column]
+        fig, axis = plt.subplots(figsize=style.FIGSIZE_BAR)
+        bars = axis.bar(positions, values, color=colors)
+        axis.set_title(title)
         axis.set_ylabel(axis_label)
         axis.set_xticks(positions)
         axis.set_xticklabels(labels, rotation=30, ha="right")
-        axis.set_ylim(0, metrics[column].max() * 1.18)
-        style.annotate_bars(axis, bars, metrics[column], fmt="{:.2f}")
-
-    # R2: eje recortado a la zona util + valor exacto sobre cada barra para que
-    # se aprecien las diferencias entre modelos (todos saturan cerca de 1.0).
-    r2_values = metrics["R2"]
-    axis_r2 = axes[2]
-    bars = axis_r2.bar(positions, r2_values, color=colors)
-    lower = max(0.0, float(r2_values.min()) - 0.02)
-    axis_r2.set_ylim(lower, 1.0 + (1.0 - lower) * 0.06)
-    axis_r2.set_title("R²")
-    axis_r2.set_ylabel("R²")
-    axis_r2.set_xticks(positions)
-    axis_r2.set_xticklabels(labels, rotation=30, ha="right")
-    style.annotate_bars(axis_r2, bars, r2_values, fmt="{:.4f}")
-
-    legend_handles = [
-        Patch(color=style.COLOR_HIGHLIGHT, label="LightGBM (modelo final)"),
-        Patch(color=style.COLOR_PRIMARY, label="Otros modelos"),
-    ]
-    axes[0].legend(handles=legend_handles, loc="upper left")
-
-    fig.tight_layout()
-    style.finalize(fig, METRICS_PLOT_FILE)
+        if is_r2:
+            # Eje recortado a la zona util: todos los modelos saturan cerca de 1.0.
+            lower = max(0.0, float(values.min()) - 0.02)
+            axis.set_ylim(lower, 1.0 + (1.0 - lower) * 0.08)
+        else:
+            axis.set_ylim(0, float(values.max()) * 1.18)
+        style.annotate_bars(axis, bars, values, fmt=fmt)
+        axis.legend(handles=legend_handles, loc="best")
+        fig.tight_layout()
+        style.finalize(fig, METRIC_PLOT_FILES[column])
 
 
 def crear_grafico_dispersion(predictions: pd.DataFrame) -> None:
@@ -164,8 +187,9 @@ def crear_grafico_residuos(predictions: pd.DataFrame) -> None:
     ordered_models = [m for m in style.MODEL_ORDER if m in available]
     ordered_models += [m for m in available if m not in ordered_models]
 
+    # predicho - real: la convencion de signo de prediction_error y la memoria.
     residuals = {
-        model_name: predictions["y_true"] - predictions[f"y_pred_{model_name}"]
+        model_name: predictions[f"y_pred_{model_name}"] - predictions["y_true"]
         for model_name in ordered_models
     }
 
@@ -187,11 +211,76 @@ def crear_grafico_residuos(predictions: pd.DataFrame) -> None:
         )
     ax.axvline(0, color=style.COLOR_ZERO_LINE, linewidth=1)
     ax.set_yscale("log")
-    ax.set_xlabel("Residuo = real − predicho (m)")
+    ax.set_xlabel("Residuo = predicho − real (m)")
     ax.set_ylabel("Frecuencia (escala log)")
     ax.set_title("Distribución de residuos por modelo")
     ax.legend(title="Modelo", ncol=2)
     style.finalize(fig, RESIDUAL_PLOT_FILE)
+
+
+def crear_grafico_residuos_train() -> None:
+    """Histograma de los residuos de train (predicho - real) del modelo final.
+
+    Recibe:
+        Nada. Lee los residuos persistidos por la fase de entrenamiento.
+
+    Devuelve:
+        No devuelve ningun valor.
+    """
+    if not TRAIN_RESIDUALS_FILE.exists():
+        print(f"Missing train residuals file: {TRAIN_RESIDUALS_FILE}. Skipping plot.")
+        return
+
+    residuals = pd.read_parquet(TRAIN_RESIDUALS_FILE)["prediction_error"].to_numpy()
+
+    # El panel lineal se centra en el grueso (percentil 99.5) y el panel
+    # logaritmico abarca el rango completo para que la cola entera sea visible.
+    span_bulk = float(np.percentile(np.abs(residuals), 99.5))
+    span_full = float(np.max(np.abs(residuals)))
+    bins_bulk = np.linspace(-span_bulk, span_bulk, 81)
+    bins_full = np.linspace(-span_full, span_full, 81)
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    for ax, log_scale, bins in (
+        (axes[0], False, bins_bulk),
+        (axes[1], True, bins_full),
+    ):
+        ax.hist(residuals, bins=bins, color=style.COLOR_HIGHLIGHT, alpha=0.75)
+        ax.axvline(0, color=style.COLOR_ZERO_LINE, linewidth=1)
+        ax.set_xlabel("Residuo = predicho − real (m)")
+        if log_scale:
+            ax.set_yscale("log")
+            ax.set_ylabel("Frecuencia (escala log)")
+            ax.set_title("Colas en rango completo (escala logarítmica)")
+        else:
+            ax.set_ylabel("Frecuencia")
+            ax.set_title("Grueso de la distribución (escala lineal)")
+
+    stats_text = (
+        f"sesgo = {skew(residuals):+.2f}\n"
+        f"curtosis = {kurtosis(residuals):+.0f}\n"
+        f"mediana = {np.median(residuals):+.2f} m\n"
+        f"|residuo| ≤ 1 m: {np.mean(np.abs(residuals) <= 1.0) * 100:.1f}%\n"
+        f"rango: [{residuals.min():+.0f}, {residuals.max():+.0f}] m"
+    )
+    axes[0].text(
+        0.02,
+        0.97,
+        stats_text,
+        transform=axes[0].transAxes,
+        va="top",
+        fontsize=9,
+        bbox=dict(boxstyle="round", facecolor="white", alpha=0.85, edgecolor="#888888"),
+    )
+
+    fig.suptitle(
+        "Distribución de residuos de entrenamiento (modelo final)",
+        fontsize=13,
+        fontweight="bold",
+    )
+    fig.tight_layout()
+    style.finalize(fig, TRAIN_RESIDUALS_PLOT_FILE)
+    print(f"Saved plot: {TRAIN_RESIDUALS_PLOT_FILE}")
 
 
 def ejecutar_evaluacion() -> None:
@@ -218,9 +307,11 @@ def ejecutar_evaluacion() -> None:
     crear_grafico_metricas(metrics)
     crear_grafico_dispersion(predictions)
     crear_grafico_residuos(predictions)
+    crear_grafico_residuos_train()
 
     print(f"Saved table: {SUMMARY_TABLE_FILE}")
-    print(f"Saved plot: {METRICS_PLOT_FILE}")
+    for path in METRIC_PLOT_FILES.values():
+        print(f"Saved plot: {path}")
     print(f"Saved plot: {SCATTER_PLOT_FILE}")
     print(f"Saved plot: {RESIDUAL_PLOT_FILE}")
 
