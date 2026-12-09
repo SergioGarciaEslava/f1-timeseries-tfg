@@ -9,6 +9,7 @@ from src.config import config
 from src.data._summary import escribir_resumen
 from src.data.cleaning import unir_meteorologia_en_vuelta
 from src.data.cleaning import es_vuelta_limpia
+from src.data.quality import detectar_huecos_temporales_brutos
 from src.utils import (
     construir_identificador_vuelta,
     asegurar_directorios,
@@ -29,6 +30,7 @@ TELEMETRY_COLUMNS = [
     "X",
     "Y",
     "Distance",
+    "quality_raw_gap",
 ]
 
 
@@ -116,6 +118,12 @@ def extraer_telemetria_vuelta(lap) -> pd.DataFrame:
     resampled_car_data = car_data.resample_channels(rule=resample_rule)
     resampled_position_data = position_data.resample_channels(rule=resample_rule)
 
+    timestamp_column = "Date" if "Date" in resampled_car_data.columns else "Time"
+    resampled_car_data["quality_raw_gap"] = detectar_huecos_temporales_brutos(
+        car_data,
+        resampled_car_data[timestamp_column],
+    )
+
     position_columns = [
         column
         for column in ["Date", "X", "Y"]
@@ -136,6 +144,7 @@ def extraer_telemetria_vuelta(lap) -> pd.DataFrame:
     _normalizar_canal_entero(telemetry, "Brake", "int8")
     _normalizar_canal_entero(telemetry, "DRS", "int16")
     _normalizar_canal_entero(telemetry, "nGear", "int8")
+    _normalizar_canal_entero(telemetry, "quality_raw_gap", "int8")
 
     available_columns = [
         column for column in TELEMETRY_COLUMNS if column in telemetry.columns

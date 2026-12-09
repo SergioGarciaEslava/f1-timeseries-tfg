@@ -77,6 +77,7 @@ def anadir_variables_ventana_movil(
 
     continuous_signals = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"]
     discrete_signals = ["Brake", "DRS", "nGear"]
+    rolling_columns: list[str] = []
 
     for signal_name in continuous_signals:
         if signal_name not in data_with_rolling.columns:
@@ -90,18 +91,26 @@ def anadir_variables_ventana_movil(
         data_with_rolling[f"{signal_name}_std"] = rolling_window.std()
         data_with_rolling[f"{signal_name}_min"] = rolling_window.min()
         data_with_rolling[f"{signal_name}_max"] = rolling_window.max()
+        rolling_columns.extend(
+            f"{signal_name}_{stat}" for stat in ("mean", "std", "min", "max")
+        )
 
     for signal_name in discrete_signals:
         if signal_name not in data_with_rolling.columns:
             continue
 
-        rolling_window = data_with_rolling[signal_name].rolling(
-            window=window_size,
-            min_periods=1,
+        col_name = f"{signal_name}_mean"
+        data_with_rolling[col_name] = (
+            data_with_rolling[signal_name]
+            .rolling(window=window_size, min_periods=1)
+            .mean()
         )
-        data_with_rolling[f"{signal_name}_mean"] = rolling_window.mean()
+        rolling_columns.append(col_name)
 
-    return data_with_rolling.ffill()
+    # Solo ffill sobre columnas rolling: nunca propagar el target ni canales crudos.
+    if rolling_columns:
+        data_with_rolling[rolling_columns] = data_with_rolling[rolling_columns].ffill()
+    return data_with_rolling
 
 
 def obtener_columnas_entrada_tsfel(lap_data: pd.DataFrame) -> list[str]:

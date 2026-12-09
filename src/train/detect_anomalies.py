@@ -14,6 +14,7 @@ import pyarrow.parquet as pq
 
 from src.config import config
 from src.data.parquet_io import EscritorParquetPorBloques
+from src.data.quality import COLUMNAS_CALIDAD_DATOS
 from src.train.artifact_paths import (
     ANOMALY_SCORES_FILE,
     DRIVER_SUMMARY_FILE,
@@ -61,6 +62,7 @@ ANOMALY_RESULT_DTYPES = {
     "is_anomaly": "boolean",
     "severity": "string",
 }
+ANOMALY_RESULT_DTYPES.update({column: "Int8" for column in COLUMNAS_CALIDAD_DATOS})
 
 
 def _guardar_json(path: Path, payload: Any) -> None:
@@ -224,6 +226,13 @@ def construir_columnas_puntuacion_con_contrato(contrato: dict) -> list[str]:
     columns = list(contrato["training_columns"])
     columns.append(contrato["target_column"])
     columns.extend(PUNTUACION_METADATA_COLUMNS)
+    try:
+        schema_columns = set(pq.ParquetFile(FINAL_DATASET_FILE).schema.names)
+    except Exception:
+        schema_columns = set()
+    columns.extend(
+        column for column in COLUMNAS_CALIDAD_DATOS if column in schema_columns
+    )
     return list(dict.fromkeys(columns))
 
 
@@ -236,6 +245,12 @@ def construir_info_puntuacion(data: pd.DataFrame) -> pd.DataFrame:
             info[col] = data[col]
         else:
             info[col] = np.nan
+
+    # Las flags de calidad viajan como metadatos al parquet de scores, pero
+    # nunca entran en reconstruir_matriz_features.
+    for col in COLUMNAS_CALIDAD_DATOS:
+        if col in data.columns:
+            info[col] = data[col]
 
     info["RowIndex"] = data.index
     return info.reset_index(drop=True)

@@ -17,6 +17,7 @@ from src.data.features import (
     anadir_variables_ventana_movil,
 )
 from src.data.parquet_io import EscritorParquetPorBloques
+from src.data.quality import marcar_calidad_telemetria_vuelta
 from src.utils import imprimir_fase, listar_archivos_parquet
 
 BASE_DATASET_FILE = config.paths.interim_data_dir / "base_dataset.parquet"
@@ -41,8 +42,14 @@ def construir_datos_base_vuelta(lap_data: pd.DataFrame) -> pd.DataFrame:
         sample_rate_hz=config.signal.sample_rate_hz,
         window_seconds=config.signal.rolling_window_seconds,
     )
+    lap_with_quality = marcar_calidad_telemetria_vuelta(
+        lap_with_rolling,
+        target_column=config.train.target_column,
+        target_seconds=config.signal.target_seconds,
+        sample_rate_hz=config.signal.sample_rate_hz,
+    )
 
-    lap_ready = lap_with_rolling.dropna(subset=[config.train.target_column])
+    lap_ready = lap_with_quality.dropna(subset=[config.train.target_column])
     return normalizar_tipos_y_valores_faltantes(lap_ready)
 
 

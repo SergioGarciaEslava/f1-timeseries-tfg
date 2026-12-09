@@ -3,6 +3,7 @@
 Edita este fichero para controlar que datos se cargan y que fases se ejecutan.
 """
 
+import os
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional
@@ -17,8 +18,18 @@ class PathConfig:
     )
 
     def __post_init__(self):
-        self.cache_dir = self.project_root / "cache"
-        self.data_dir = self.project_root / "data"
+        cache_override = os.environ.get("F1_CACHE_DIR", "").strip()
+        data_override = os.environ.get("F1_DATA_DIR", "").strip()
+        self.cache_dir = (
+            Path(cache_override).expanduser()
+            if cache_override
+            else self.project_root / "cache"
+        )
+        self.data_dir = (
+            Path(data_override).expanduser()
+            if data_override
+            else self.project_root / "data"
+        )
         self.raw_data_dir = self.data_dir / "raw"
         self.interim_data_dir = self.data_dir / "interim"
         self.processed_data_dir = self.data_dir / "processed"
@@ -94,9 +105,20 @@ class TsfelConfig:
 
 
 @dataclass
+class DataQualityConfig:
+    max_valid_throttle: float = 100.0
+    max_raw_time_gap_seconds: float = 0.6
+    max_kinematic_error_meters: float = 5.0
+    filter_train_on_clean_quality: bool = True
+    filter_test_on_clean_quality: bool = True
+
+
+@dataclass
 class TrainConfig:
     target_column: str = "y_delta_d_1s"
     test_lap_ratio: float = 0.20
+    calibration_lap_ratio: float = 0.10
+    calibration_max_rows: Optional[int] = 200000
     random_state: int = 42
     train_max_rows: Optional[int] = 1000000
     test_max_rows: Optional[int] = 500000
@@ -107,10 +129,6 @@ class TrainConfig:
     random_forest_max_samples: Optional[int] = None
     random_forest_n_jobs: int = 4
     decision_tree_max_depth: int = 12
-    # Si la diferencia relativa en RMSE CV de Optuna entre los mejores modelos
-    # es menor que este umbral, se considera empate tecnico y se desempata con
-    # el RMSE de test (comparacion unica entre candidatos ya tuneados).
-    selection_tie_threshold: float = 0.01
     # run_cv, run_optuna y run_anomaly_detection son subfases del entrenamiento,
     # no fases del pipeline global.
     run_cv: bool = False
@@ -171,6 +189,7 @@ paths = PathConfig()
 pipeline = PipelineConfig()
 extract = ExtractConfig()
 signal = SignalConfig()
+quality = DataQualityConfig()
 train = TrainConfig()
 tsfel = TsfelConfig()
 optuna = OptunaConfig()

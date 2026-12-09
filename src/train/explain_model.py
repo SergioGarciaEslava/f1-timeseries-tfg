@@ -10,7 +10,7 @@ import pandas as pd
 import shap
 
 from src.config import config
-from src.train.artifact_paths import FINAL_DATASET_FILE
+from src.train.artifact_paths import FINAL_DATASET_FILE, SPLIT_INFO_FILE
 from src.train.data_loading import (
     cargar_metadatos_division,
     cargar_tabla_division,
@@ -141,10 +141,41 @@ def _verificar_prerrequisitos() -> tuple[dict, dict, pd.DataFrame] | None:
     return metadata, contrato, anomalias
 
 
+def _resolver_ruta_scaler(scaler_ref: str) -> Path:
+    """Resuelve la ruta del scaler tanto dentro del repo como con F1_DATA_DIR externo."""
+    raw_path = Path(scaler_ref)
+    if raw_path.is_absolute() and raw_path.exists():
+        return raw_path
+
+    project_candidate = config.paths.project_root / raw_path
+    if project_candidate.exists():
+        return project_candidate
+
+    return config.paths.models_dir / raw_path.name
+
+
+def _obtener_vueltas_train_guardadas() -> list[str]:
+    """Usa las vueltas de train persistidas si existen para mantener coherencia."""
+    if SPLIT_INFO_FILE.exists():
+        with open(SPLIT_INFO_FILE, "r", encoding="utf-8") as file:
+            split_info = json.load(file)
+        saved_laps = split_info.get("sampled_train_laps") or split_info.get(
+            "train_laps"
+        )
+        if saved_laps:
+            return [str(lap) for lap in saved_laps]
+
+    train_laps, _, _ = dividir_por_vuelta()
+    return train_laps
+
+
 def _obtener_background_train(contrato: dict) -> pd.DataFrame:
     """Muestrea un conjunto aleatorio de train para SHAP global y background."""
-    train_laps, _ = dividir_por_vuelta()
-    train_meta = cargar_metadatos_division(train_laps)
+    train_laps = _obtener_vueltas_train_guardadas()
+    train_meta = cargar_metadatos_division(
+        train_laps,
+        solo_calidad_limpia=config.quality.filter_train_on_clean_quality,
+    )
 
     filas_objetivo = (
         max(
@@ -161,7 +192,11 @@ def _obtener_background_train(contrato: dict) -> pd.DataFrame:
             + ["LapUID", "SampleInLap", "Year", "GP", "Driver", "LapNumber"]
         )
     )
-    raw_train = cargar_tabla_division(laps_sample, cols_necesarias)
+    raw_train = cargar_tabla_division(
+        laps_sample,
+        cols_necesarias,
+        solo_calidad_limpia=config.quality.filter_train_on_clean_quality,
+    )
 
     sample_size = min(len(raw_train), config.explainability.global_sample_size)
     if sample_size == 0:
@@ -188,7 +223,7 @@ def ejecutar_explicabilidad() -> None:
 
     best_model_name = metadata["best_model_name"]
     model_path = config.paths.models_dir / f"{best_model_name}.joblib"
-    scaler_path = config.paths.project_root / metadata["scaler_file"]
+    scaler_path = _resolver_ruta_scaler(metadata["scaler_file"])
 
     if not model_path.exists() or not scaler_path.exists():
         print("Archivos del modelo o scaler no encontrados.")

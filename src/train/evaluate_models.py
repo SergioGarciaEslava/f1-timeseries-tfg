@@ -231,7 +231,13 @@ def crear_grafico_residuos_train() -> None:
         print(f"Missing train residuals file: {TRAIN_RESIDUALS_FILE}. Skipping plot.")
         return
 
-    residuals = pd.read_parquet(TRAIN_RESIDUALS_FILE)["prediction_error"].to_numpy()
+    residuals_df = pd.read_parquet(TRAIN_RESIDUALS_FILE)
+    residuals = residuals_df["prediction_error"].to_numpy()
+    source_split = (
+        str(residuals_df["source_split"].iloc[0])
+        if "source_split" in residuals_df.columns and not residuals_df.empty
+        else "train"
+    )
 
     # El panel lineal se centra en el grueso (percentil 99.5) y el panel
     # logaritmico abarca el rango completo para que la cola entera sea visible.
@@ -273,8 +279,9 @@ def crear_grafico_residuos_train() -> None:
         bbox=dict(boxstyle="round", facecolor="white", alpha=0.85, edgecolor="#888888"),
     )
 
+    titulo_origen = "calibración" if source_split == "calibration" else "entrenamiento"
     fig.suptitle(
-        "Distribución de residuos de entrenamiento (modelo final)",
+        f"Distribución de residuos de {titulo_origen} (modelo final)",
         fontsize=13,
         fontweight="bold",
     )

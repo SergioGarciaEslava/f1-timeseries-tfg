@@ -10,7 +10,13 @@ import pyarrow.parquet as pq
 from sklearn.model_selection import GroupKFold
 
 from src.config import config
-from src.data.splitting import split_lap_ids
+from src.data.quality import filtrar_muestras_calidad_limpia
+from src.data.splitting import (
+    SPLIT_ASSIGNMENT_FILE,
+    SPLIT_METADATA_COLUMNS,
+    cargar_asignacion_vueltas,
+    dividir_vueltas_cronologicamente,
+)
 from src.train.artifact_paths import FINAL_DATASET_FILE, SPLIT_INFO_FILE
 from src.train.preprocessing import DROP_COLUMNS, normalizar_tabla
 
@@ -22,6 +28,15 @@ TSFEL_RANKING_FILE = config.paths.feature_selection_dir / "tsfel_feature_ranking
 TRAIN_TSFEL_MAX_FEATURES = config.tsfel.max_features
 
 
+def _nombres_esquema_final() -> list[str]:
+    return pq.ParquetFile(FINAL_DATASET_FILE).schema.names
+
+
+def _columnas_metadatos_split() -> list[str]:
+    schema_names = set(_nombres_esquema_final())
+    return [column for column in SPLIT_METADATA_COLUMNS if column in schema_names]
+
+
 def obtener_filtros_dataset(
     lap_ids: list[str] | None = None,
 ) -> list[tuple[str, str, object]] | None:
@@ -31,12 +46,42 @@ def obtener_filtros_dataset(
     return [("LapUID", "in", lap_ids)]
 
 
-def cargar_metadatos_division(lap_ids: list[str]) -> pd.DataFrame:
-    """Carga filas por vuelta sin leer todo el dataset."""
-    metadata = pd.read_parquet(
+def _leer_parquet_split(
+    lap_ids: list[str],
+    columns: list[str],
+    solo_calidad_limpia: bool = False,
+) -> pd.DataFrame:
+    """Lee un subconjunto de vueltas y aplica el filtro de calidad limpia si existe."""
+    schema_names = set(_nombres_esquema_final())
+    filtrar_calidad = solo_calidad_limpia and "quality_is_clean" in schema_names
+    read_columns = list(columns)
+    if filtrar_calidad and "quality_is_clean" not in read_columns:
+        read_columns.append("quality_is_clean")
+
+    data = pd.read_parquet(
         FINAL_DATASET_FILE,
-        columns=["LapUID", "Year", config.train.target_column],
+        columns=read_columns,
         filters=obtener_filtros_dataset(lap_ids),
+    )
+    if filtrar_calidad:
+        data = filtrar_muestras_calidad_limpia(data)
+        if "quality_is_clean" not in columns:
+            data = data.drop(columns=["quality_is_clean"])
+    return data
+
+
+def cargar_metadatos_division(
+    lap_ids: list[str],
+    solo_calidad_limpia: bool = False,
+) -> pd.DataFrame:
+    """Carga filas por vuelta sin leer todo el dataset."""
+    if not lap_ids:
+        return pd.DataFrame(columns=["LapUID", "Year", "row_count"])
+
+    metadata = _leer_parquet_split(
+        lap_ids,
+        ["LapUID", "Year", config.train.target_column],
+        solo_calidad_limpia=solo_calidad_limpia,
     )
     metadata = metadata.replace([np.inf, -np.inf], np.nan)
     metadata = metadata.dropna(subset=[config.train.target_column])
@@ -57,9 +102,7 @@ def cargar_nombres_tsfel_clasificados() -> list[str] | None:
         with open(SELECTED_TSFEL_FILE, "r", encoding="utf-8") as file:
             selected_features = json.load(file)
         if isinstance(selected_features, list):
-            feature_names = [str(feature) for feature in selected_features]
-            if feature_names:
-                return feature_names
+            return [str(feature) for feature in selected_features]
 
     if TSFEL_RANKING_FILE.exists():
         ranking = pd.read_csv(TSFEL_RANKING_FILE)
@@ -71,15 +114,24 @@ def cargar_nombres_tsfel_clasificados() -> list[str] | None:
     return None
 
 
-def dividir_por_vuelta() -> tuple[list[str], list[str]]:
-    """Divide el dataset en train y test usando grupos completos de LapUID."""
+def dividir_por_vuelta() -> tuple[list[str], list[str], list[str]]:
+    """Divide el dataset en train, calibracion y test por grupos de LapUID."""
     # Split por vuelta completa para evitar leakage entre muestras de la misma serie.
     lap_metadata = pd.read_parquet(
         FINAL_DATASET_FILE,
-        columns=["LapUID", "Year"],
+        columns=_columnas_metadatos_split(),
         filters=obtener_filtros_dataset(),
     )
-    return split_lap_ids(lap_metadata)
+    available_laps = set(lap_metadata["LapUID"].astype(str).unique())
+    persisted = cargar_asignacion_vueltas(
+        SPLIT_ASSIGNMENT_FILE,
+        available_laps=available_laps,
+    )
+    if persisted is not None:
+        train_laps, calibration_laps, test_laps = persisted
+        if train_laps and test_laps:
+            return train_laps, calibration_laps, test_laps
+    return dividir_vueltas_cronologicamente(lap_metadata)
 
 
 def construir_folds_groupkfold(
@@ -105,20 +157,37 @@ def guardar_informacion_division(
     sampled_test_rows: int,
     sampled_train_laps: list[str],
     sampled_test_laps: list[str],
+    calibration_laps: list[str] | None = None,
+    sampled_calibration_laps: list[str] | None = None,
+    calibration_rows: int | None = None,
+    sampled_calibration_rows: int | None = None,
+    calibration_source_split: str | None = None,
 ) -> None:
     """Guarda el split por vueltas y el muestreo aplicado."""
+    calibration_laps = calibration_laps or []
+    sampled_calibration_laps = sampled_calibration_laps or []
+    effective_calibration_source = calibration_source_split or (
+        "calibration" if sampled_calibration_laps else "train"
+    )
     split_info = {
         "train_laps": train_laps,
+        "calibration_laps": calibration_laps,
         "test_laps": test_laps,
         "sampled_train_laps": sampled_train_laps,
+        "sampled_calibration_laps": sampled_calibration_laps,
         "sampled_test_laps": sampled_test_laps,
+        "calibration_source_split": effective_calibration_source,
         "train_lap_count": int(len(train_laps)),
+        "calibration_lap_count": int(len(calibration_laps)),
         "test_lap_count": int(len(test_laps)),
         "sampled_train_lap_count": int(len(sampled_train_laps)),
+        "sampled_calibration_lap_count": int(len(sampled_calibration_laps)),
         "sampled_test_lap_count": int(len(sampled_test_laps)),
         "train_rows": int(train_rows),
+        "calibration_rows": int(calibration_rows or 0),
         "test_rows": int(test_rows),
         "sampled_train_rows": int(sampled_train_rows),
+        "sampled_calibration_rows": int(sampled_calibration_rows or 0),
         "sampled_test_rows": int(sampled_test_rows),
         "train_tsfel_max_features": TRAIN_TSFEL_MAX_FEATURES,
     }
@@ -129,14 +198,14 @@ def guardar_informacion_division(
 
 def obtener_columnas_entrenamiento() -> list[str]:
     """Lee el esquema parquet y descarta columnas que no usa entrenamiento."""
-    schema_columns = pq.ParquetFile(FINAL_DATASET_FILE).schema.names
+    schema_columns = _nombres_esquema_final()
     columns = [column for column in schema_columns if column not in DROP_COLUMNS]
 
     if not TRAIN_TSFEL_MAX_FEATURES:
         return columns
 
     ranked_tsfel_features = cargar_nombres_tsfel_clasificados()
-    if not ranked_tsfel_features:
+    if ranked_tsfel_features is None:
         print("Se ignora el limite TSFEL: no existe ranking o seleccion previa.")
         return columns
 
@@ -158,14 +227,15 @@ def obtener_columnas_entrenamiento() -> list[str]:
     return trimmed_columns
 
 
-def cargar_tabla_division(lap_ids: list[str], columns: list[str]) -> pd.DataFrame:
+def cargar_tabla_division(
+    lap_ids: list[str],
+    columns: list[str],
+    solo_calidad_limpia: bool = False,
+) -> pd.DataFrame:
     """Carga un split desde parquet sin materializar el dataset completo."""
-    data = pd.read_parquet(
-        FINAL_DATASET_FILE,
-        columns=columns,
-        filters=obtener_filtros_dataset(lap_ids),
-    )
-    return normalizar_tabla(data)
+    if not lap_ids:
+        return pd.DataFrame()
+    return normalizar_tabla(_leer_parquet_split(lap_ids, columns, solo_calidad_limpia))
 
 
 def muestrear_vueltas_por_ano(

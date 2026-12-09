@@ -10,7 +10,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-
 COLOR_PRIMARY = "#2563eb"
 COLOR_HIGHLIGHT = "#dc2626"
 COLOR_ANOMALY = "#dc2626"
@@ -86,7 +85,9 @@ def model_color(model_name: object, final_model: str = FINAL_MODEL_LABEL) -> str
     return _MODEL_COLORS.get(str(model_name), COLOR_PRIMARY)
 
 
-def bar_colors(models: Iterable[object], final_model: str = FINAL_MODEL_LABEL) -> list[str]:
+def bar_colors(
+    models: Iterable[object], final_model: str = FINAL_MODEL_LABEL
+) -> list[str]:
     return [model_color(model, final_model) for model in models]
 
 

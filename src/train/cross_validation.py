@@ -24,6 +24,7 @@ from src.train.preprocessing import preparar_variables
 def validar_con_folds_agrupados(
     train_metadata: pd.DataFrame,
     training_columns: list[str],
+    solo_calidad_limpia: bool = False,
 ) -> pd.DataFrame:
     """Valida modelos con GroupKFold agrupado por LapUID."""
     n_splits = config.train.cv_n_splits
@@ -32,7 +33,11 @@ def validar_con_folds_agrupados(
     )
     print(f"CV: {len(cv_laps)} vueltas, ~{cv_rows:,} filas, {n_splits} folds")
 
-    cv_data = cargar_tabla_division(cv_laps, training_columns)
+    cv_data = cargar_tabla_division(
+        cv_laps,
+        training_columns,
+        solo_calidad_limpia=solo_calidad_limpia,
+    )
     if cv_data.empty:
         print("No hay datos para CV.")
         return pd.DataFrame()

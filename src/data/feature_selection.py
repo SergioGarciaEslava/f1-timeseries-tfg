@@ -6,13 +6,21 @@ import json
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import tsfel
 from sklearn.feature_selection import mutual_info_regression
 
 from src.config import config
 from src.data._summary import escribir_resumen
 from src.data.features import extraer_variables_tsfel_por_vuelta
-from src.data.splitting import split_lap_ids
+from src.data.quality import COLUMNAS_CALIDAD_DATOS
+from src.data.splitting import (
+    SPLIT_ASSIGNMENT_FILE,
+    SPLIT_METADATA_COLUMNS,
+    dividir_vueltas_cronologicamente,
+    guardar_asignacion_vueltas,
+)
 from src.utils import imprimir_fase
 
 BASE_DATASET_FILE = config.paths.interim_data_dir / "base_dataset.parquet"
@@ -21,6 +29,21 @@ SELECTED_FEATURES_FILE = (
     config.paths.feature_selection_dir / "selected_tsfel_features.json"
 )
 SUMMARY_FILE = config.paths.feature_selection_dir / "feature_selection_summary.json"
+
+METADATA_COLUMNS = [
+    "LapUID",
+    "Year",
+    "GP",
+    "Driver",
+    "Team",
+    "Compound",
+    "FreshTyre",
+    "LapNumber",
+    "SampleInLap",
+    "Time",
+    "SessionTime",
+    "Date",
+]
 
 
 def seleccionar_laps_muestra(lap_ids: pd.Series, max_laps: int) -> pd.Series:
@@ -31,19 +54,29 @@ def seleccionar_laps_muestra(lap_ids: pd.Series, max_laps: int) -> pd.Series:
     return unique_laps.sample(max_laps, random_state=config.train.random_state)
 
 
-def construir_matriz_tsfel(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Extrae variables TSFEL vuelta a vuelta y devuelve matriz de variables y target.
+def construir_matriz_tsfel_con_contexto(
+    sample_data: pd.DataFrame,
+    existing_feature_columns: list[str] | None = None,
+) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
+    """Extrae TSFEL y devuelve, alineadas, features, target y variables existentes.
 
     Recibe:
         sample_data: DataFrame muestreado para la seleccion de variables.
+        existing_feature_columns: Columnas base/rolling que se alinean a las filas TSFEL.
 
     Devuelve:
-        Un `DataFrame` con el resultado de la operacion.
+        `(features_tsfel, target, existing_features)`.
     """
     tsfel_cfg = tsfel.get_features_by_domain("statistical")
 
     feature_chunks: list[pd.DataFrame] = []
     target_chunks: list[pd.Series] = []
+    existing_chunks: list[pd.DataFrame] = []
+    present_existing_columns = [
+        column
+        for column in (existing_feature_columns or [])
+        if column in sample_data.columns
+    ]
 
     total_laps = sample_data["LapUID"].nunique()
     for idx, (lap_uid, lap_data) in enumerate(
@@ -64,27 +97,40 @@ def construir_matriz_tsfel(sample_data: pd.DataFrame) -> tuple[pd.DataFrame, pd.
         if tsfel_data.empty:
             continue
 
-        y = lap_data.iloc[tsfel_data.index][config.train.target_column]
+        aligned_rows = lap_data.iloc[tsfel_data.index]
+        y = aligned_rows[config.train.target_column]
         valid_mask = y.notna().to_numpy()
+        # Filtramos filas sucias despues de extraer ventanas TSFEL para no
+        # unir artificialmente muestras separadas por un apagon del feed.
+        if "quality_is_clean" in aligned_rows.columns:
+            valid_mask &= (aligned_rows["quality_is_clean"] == 1).to_numpy()
 
         tsfel_data = tsfel_data.iloc[valid_mask].reset_index(drop=True)
         y = y.iloc[valid_mask].reset_index(drop=True)
+        aligned_rows = aligned_rows.iloc[valid_mask].reset_index(drop=True)
 
         if tsfel_data.empty:
             continue
 
         feature_chunks.append(tsfel_data)
         target_chunks.append(y)
+        if present_existing_columns:
+            existing_chunks.append(aligned_rows[present_existing_columns])
 
         if idx % 20 == 0 or idx == total_laps:
             print(f"  TSFEL laps processed: {idx}/{total_laps}")
 
     if not feature_chunks:
-        return pd.DataFrame(), pd.Series(dtype=float)
+        return pd.DataFrame(), pd.Series(dtype=float), pd.DataFrame()
 
     features = pd.concat(feature_chunks, axis=0, ignore_index=True)
     target = pd.concat(target_chunks, axis=0, ignore_index=True)
-    return features, target
+    existing_features = (
+        pd.concat(existing_chunks, axis=0, ignore_index=True)
+        if existing_chunks
+        else pd.DataFrame()
+    )
+    return features, target, existing_features
 
 
 def _resumen_por_signal(feature_names: list[str]) -> dict[str, int]:
@@ -138,6 +184,42 @@ def limpiar_matriz_variables(features: pd.DataFrame) -> tuple[pd.DataFrame, dict
     return features, summary
 
 
+def _limpiar_variables_existentes(existing_features: pd.DataFrame) -> pd.DataFrame:
+    """Limpia, imputa y descarta constantes de las variables base/rolling."""
+    existing = existing_features.select_dtypes(include=[np.number]).copy()
+    if existing.empty:
+        return existing
+    existing = existing.replace([np.inf, -np.inf], np.nan)
+    existing = existing.fillna(existing.median(numeric_only=True)).fillna(0)
+    return existing.loc[:, existing.nunique() > 1]
+
+
+def _matriz_correlacion_con_existentes(
+    features: pd.DataFrame,
+    candidates: list[str],
+    existing_features: pd.DataFrame,
+) -> pd.DataFrame:
+    """Correlacion absoluta entre candidatas TSFEL y variables ya existentes."""
+    candidate_matrix = features[candidates].reset_index(drop=True)
+    existing_matrix = existing_features.reset_index(drop=True)
+    rows = min(len(candidate_matrix), len(existing_matrix))
+    if rows < 2:
+        return pd.DataFrame(0.0, index=candidates, columns=existing_matrix.columns)
+
+    cand_values = candidate_matrix.iloc[:rows].to_numpy(dtype=float)
+    exist_values = existing_matrix.iloc[:rows].to_numpy(dtype=float)
+    cand_centered = cand_values - cand_values.mean(axis=0, keepdims=True)
+    exist_centered = exist_values - exist_values.mean(axis=0, keepdims=True)
+    cand_norm = np.linalg.norm(cand_centered, axis=0, keepdims=True)
+    exist_norm = np.linalg.norm(exist_centered, axis=0, keepdims=True)
+    denom = cand_norm.T @ exist_norm
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        corr = np.abs((cand_centered.T @ exist_centered) / denom)
+    corr = np.nan_to_num(corr, nan=0.0)
+    return pd.DataFrame(corr, index=candidates, columns=existing_matrix.columns)
+
+
 def seleccionar_por_mi_y_correlacion(
     features: pd.DataFrame,
     target: pd.Series,
@@ -145,11 +227,14 @@ def seleccionar_por_mi_y_correlacion(
     corr_threshold: float,
     min_mi: float = 0.0,
     candidate_multiplier: int = 5,
+    existing_features: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, list[str], dict]:
     """Selecciona features TSFEL con greedy guiado por MI.
 
     Calcula MI para todas las features limpias. Después limita las candidatas
-    a las mejores por MI antes de calcular correlación, para reducir RAM.
+    a las mejores por MI antes de calcular correlación, para reducir RAM. Si se
+    reciben variables base/rolling, se descarta cualquier TSFEL redundante con
+    ellas antes de comprobar la correlación entre las propias TSFEL.
     """
     if features.empty:
         return pd.DataFrame(columns=["feature", "mutual_information"]), [], {}
@@ -181,36 +266,56 @@ def seleccionar_por_mi_y_correlacion(
     print(f"Candidates used for correlation: {len(candidates)}")
 
     corr_matrix = features[candidates].corr().abs()
+    corr_with_existing = pd.DataFrame()
+    if existing_features is not None and not existing_features.empty:
+        cleaned_existing = _limpiar_variables_existentes(existing_features)
+        if not cleaned_existing.empty:
+            corr_with_existing = _matriz_correlacion_con_existentes(
+                features, candidates, cleaned_existing
+            )
 
     selected: list[str] = []
     dropped_by_corr: list[dict] = []
+    dropped_by_existing_corr: list[dict] = []
 
     for feature in candidates:
         if len(selected) >= max_features:
             break
 
-        if not selected:
-            selected.append(feature)
-            continue
+        if not corr_with_existing.empty:
+            existing_corrs = corr_with_existing.loc[feature]
+            max_existing_corr = float(existing_corrs.max())
+            if max_existing_corr >= corr_threshold:
+                dropped_by_existing_corr.append(
+                    {
+                        "feature": feature,
+                        "max_corr": max_existing_corr,
+                        "vs": str(existing_corrs.idxmax()),
+                    }
+                )
+                continue
 
-        corrs = corr_matrix.loc[feature, selected]
-        max_corr_with_selected = float(corrs.max())
+        if selected:
+            corrs = corr_matrix.loc[feature, selected]
+            max_corr_with_selected = float(corrs.max())
+            if max_corr_with_selected >= corr_threshold:
+                dropped_by_corr.append(
+                    {
+                        "feature": feature,
+                        "max_corr": max_corr_with_selected,
+                        "vs": str(corrs.idxmax()),
+                    }
+                )
+                continue
 
-        if max_corr_with_selected < corr_threshold:
-            selected.append(feature)
-        else:
-            dropped_by_corr.append(
-                {
-                    "feature": feature,
-                    "max_corr": max_corr_with_selected,
-                    "vs": str(corrs.idxmax()),
-                }
-            )
+        selected.append(feature)
 
     diagnostics = {
         "dropped_by_min_mi_count": int(dropped_by_min_mi),
         "dropped_by_corr_count": len(dropped_by_corr),
         "dropped_by_corr_examples": dropped_by_corr[:10],
+        "dropped_by_existing_corr_count": len(dropped_by_existing_corr),
+        "dropped_by_existing_corr_examples": dropped_by_existing_corr[:10],
     }
 
     return ranking, selected, diagnostics
@@ -239,16 +344,38 @@ def ejecutar_seleccion_tsfel() -> None:
         print(f"Base dataset not found: {BASE_DATASET_FILE}")
         return
 
-    lap_metadata = pd.read_parquet(BASE_DATASET_FILE, columns=["LapUID", "Year"])
-    # Restringimos la seleccion a vueltas de train: usar el dataset completo aqui
-    # filtraria el test set (la MI y la imputacion por mediana verian vueltas que
-    # luego caen en test). split_lap_ids es determinista y comparte el train con la
-    # fase de entrenamiento.
-    train_lap_ids, _ = split_lap_ids(lap_metadata)
+    schema_arrow = pq.ParquetFile(BASE_DATASET_FILE).schema_arrow
+    schema_names = schema_arrow.names
+    metadata_columns = [
+        column for column in SPLIT_METADATA_COLUMNS if column in schema_names
+    ]
+    lap_metadata = pd.read_parquet(BASE_DATASET_FILE, columns=metadata_columns)
+    # Restringimos la seleccion a vueltas de train y persistimos la asignacion
+    # por LapUID para que fase 5 no pueda desplazar vueltas de train a
+    # calibracion o test si fase 4 descarta vueltas cortas.
+    train_lap_ids, calibration_lap_ids, test_lap_ids = dividir_vueltas_cronologicamente(
+        lap_metadata
+    )
+    guardar_asignacion_vueltas(
+        SPLIT_ASSIGNMENT_FILE,
+        train_lap_ids,
+        calibration_lap_ids,
+        test_lap_ids,
+    )
     selected_laps = seleccionar_laps_muestra(
         pd.Series(train_lap_ids, name="LapUID"),
         max_laps=config.tsfel.selection_max_laps,
     )
+
+    excluded_columns = set(METADATA_COLUMNS) | set(COLUMNAS_CALIDAD_DATOS)
+    excluded_columns.add(config.train.target_column)
+    existing_feature_columns = [
+        field.name
+        for field in schema_arrow
+        if field.name not in excluded_columns
+        and (pa.types.is_integer(field.type) or pa.types.is_floating(field.type))
+    ]
+
     required_columns = list(
         dict.fromkeys(
             [
@@ -256,9 +383,12 @@ def ejecutar_seleccion_tsfel() -> None:
                 "SampleInLap",
                 config.train.target_column,
                 *config.tsfel.input_columns,
+                *existing_feature_columns,
             ]
         )
     )
+    if "quality_is_clean" in schema_names:
+        required_columns.append("quality_is_clean")
     sample_data = pd.read_parquet(
         BASE_DATASET_FILE,
         columns=required_columns,
@@ -268,7 +398,10 @@ def ejecutar_seleccion_tsfel() -> None:
     print(f"Sample rows: {len(sample_data):,}")
     print(f"Sample laps: {sample_data['LapUID'].nunique()}")
 
-    tsfel_features, target = construir_matriz_tsfel(sample_data)
+    tsfel_features, target, existing_features = construir_matriz_tsfel_con_contexto(
+        sample_data,
+        existing_feature_columns=existing_feature_columns,
+    )
     if tsfel_features.empty:
         print("TSFEL extraction returned no data.")
         return
@@ -287,6 +420,7 @@ def ejecutar_seleccion_tsfel() -> None:
         corr_threshold=config.tsfel.correlation_threshold,
         min_mi=config.tsfel.min_mutual_info,
         candidate_multiplier=5,
+        existing_features=existing_features,
     )
 
     ranking.to_csv(RANKING_FILE, index=False)

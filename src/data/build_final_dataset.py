@@ -56,6 +56,8 @@ def construir_datos_finales_vuelta(
 ) -> pd.DataFrame:
     """Anade TSFEL a una vuelta del dataset base."""
     lap_data_sorted = lap_data.sort_values("SampleInLap").reset_index(drop=True)
+    if selected_features is not None and len(selected_features) == 0:
+        return normalizar_tipos_y_valores_faltantes(lap_data_sorted)
     tsfel_data = extraer_variables_tsfel_por_vuelta(
         lap_data_sorted,
         selected_features=selected_features,
@@ -85,7 +87,7 @@ def construir_dataset_final() -> Path | None:
         return None
 
     selected_features = cargar_variables_tsfel_seleccionadas()
-    n_selected = len(selected_features) if selected_features else None
+    n_selected = len(selected_features) if selected_features is not None else None
     print(
         f"TSFEL features aplicadas: {n_selected if n_selected is not None else '(todas)'}"
     )
@@ -157,7 +159,9 @@ def construir_dataset_final() -> Path | None:
             "laps_processed": processed_laps,
             "n_columns": column_count,
             "n_tsfel_columns": n_tsfel_columns,
-            "tsfel_features_applied": selected_features if selected_features else "all",
+            "tsfel_features_applied": (
+                selected_features if selected_features is not None else "all"
+            ),
             "parallel_workers": actual_workers,
             "laps_per_chunk": LAPS_PER_CHUNK,
         },
