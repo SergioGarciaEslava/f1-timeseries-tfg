@@ -23,33 +23,6 @@ def _segundos_entre_muestras(timestamps: pd.Series) -> pd.Series:
     return pd.to_numeric(diferencias, errors="coerce")
 
 
-def _tipo_temporal(series: pd.Series) -> str | None:
-    if pd.api.types.is_datetime64_any_dtype(series):
-        return "datetime"
-    if pd.api.types.is_timedelta64_dtype(series):
-        return "timedelta"
-    if pd.api.types.is_numeric_dtype(series):
-        return "numeric"
-    return None
-
-
-def _seleccionar_columna_timestamp_compatible(
-    raw_car_data: pd.DataFrame,
-    resampled_timestamps: pd.Series,
-) -> str | None:
-    """Devuelve la columna temporal de raw_car_data compatible con resampled_timestamps."""
-    target_kind = _tipo_temporal(resampled_timestamps)
-    if target_kind is None:
-        return None
-    for candidate in ("Date", "Time"):
-        if (
-            candidate in raw_car_data.columns
-            and _tipo_temporal(raw_car_data[candidate]) == target_kind
-        ):
-            return candidate
-    return None
-
-
 def _normalizar_datetime_sin_zona(series: pd.Series) -> pd.Series:
     """Convierte datetimes con zona horaria a UTC naive para comparaciones seguras."""
     if getattr(series.dt, "tz", None) is not None:
@@ -57,55 +30,11 @@ def _normalizar_datetime_sin_zona(series: pd.Series) -> pd.Series:
     return series
 
 
-def detectar_huecos_temporales_brutos(
-    raw_car_data: pd.DataFrame,
-    resampled_timestamps: pd.Series,
-    max_gap_seconds: float | None = None,
-) -> pd.Series:
-    """Marca las muestras remuestreadas que caen dentro de un hueco temporal bruto."""
-    if max_gap_seconds is None:
-        max_gap_seconds = config.quality.max_raw_time_gap_seconds
-
-    flags = pd.Series(0, index=resampled_timestamps.index, dtype="int8")
-    if raw_car_data.empty or resampled_timestamps.empty:
-        return flags
-
-    timestamp_column = _seleccionar_columna_timestamp_compatible(
-        raw_car_data, resampled_timestamps
-    )
-    if timestamp_column is None:
-        return flags
-
-    raw_timestamps = raw_car_data[timestamp_column].dropna().reset_index(drop=True)
-    target = resampled_timestamps.reset_index(drop=True)
-    if pd.api.types.is_datetime64_any_dtype(raw_timestamps):
-        raw_timestamps = _normalizar_datetime_sin_zona(raw_timestamps)
-        target = _normalizar_datetime_sin_zona(target)
-
-    raw_timestamps = raw_timestamps.sort_values(kind="mergesort").reset_index(drop=True)
-    if len(raw_timestamps) < 2:
-        return flags
-
-    deltas = _segundos_entre_muestras(raw_timestamps)
-    gap_positions = np.flatnonzero(deltas.to_numpy() > max_gap_seconds)
-
-    inside_gap = pd.Series(False, index=target.index)
-    for position in gap_positions:
-        inside_gap |= (target >= raw_timestamps.iloc[position - 1]) & (
-            target <= raw_timestamps.iloc[position]
-        )
-
-    return pd.Series(
-        inside_gap.to_numpy(dtype="int8"),
-        index=resampled_timestamps.index,
-    )
-
-
 def marcar_calidad_telemetria_vuelta(
     lap_data: pd.DataFrame,
     target_column: str | None = None,
-    target_seconds: int | None = None,
-    sample_rate_hz: int | None = None,
+    grid_step_meters: float | None = None,
+    horizon_meters: float | None = None,
 ) -> pd.DataFrame:
     """Anade las cuatro columnas de calidad de datos a la telemetria de una vuelta."""
     marcada = lap_data.copy()
@@ -125,17 +54,17 @@ def marcar_calidad_telemetria_vuelta(
         marcada["quality_raw_gap"] = np.int8(0)
 
     target_column = target_column or config.train.target_column
-    target_seconds = (
-        config.signal.target_seconds if target_seconds is None else target_seconds
+    grid_step_meters = (
+        config.signal.grid_step_meters if grid_step_meters is None else grid_step_meters
     )
-    sample_rate_hz = (
-        config.signal.sample_rate_hz if sample_rate_hz is None else sample_rate_hz
+    horizon_meters = (
+        config.signal.horizon_meters if horizon_meters is None else horizon_meters
     )
     marcada["quality_kinematic_inconsistent"] = _calcular_inconsistencia_cinematica(
         marcada,
         target_column=target_column,
-        target_seconds=target_seconds,
-        sample_rate_hz=sample_rate_hz,
+        grid_step_meters=grid_step_meters,
+        horizon_meters=horizon_meters,
     )
 
     marcada["quality_is_clean"] = (
@@ -147,23 +76,51 @@ def marcar_calidad_telemetria_vuelta(
 def _calcular_inconsistencia_cinematica(
     lap_data: pd.DataFrame,
     target_column: str,
-    target_seconds: int,
-    sample_rate_hz: int,
+    grid_step_meters: float,
+    horizon_meters: float,
 ) -> pd.Series:
-    if "Speed" not in lap_data.columns or target_column not in lap_data.columns:
+    """Marca muestras cuya cinematica espacial no cuadra con el target."""
+    if "Speed" not in lap_data.columns:
         return pd.Series(np.int8(0), index=lap_data.index)
 
-    rows_ahead = int(sample_rate_hz * target_seconds)
+    horizon_steps = max(1, int(round(horizon_meters / grid_step_meters)))
+    effective_horizon = horizon_steps * grid_step_meters
     speed_now = pd.to_numeric(lap_data["Speed"], errors="coerce")
-    speed_next = speed_now.shift(-rows_ahead)
-    expected_distance = 0.5 * (speed_now + speed_next) / 3.6 * target_seconds
-    target_value = pd.to_numeric(lap_data[target_column], errors="coerce")
-    kinematic_error = (target_value - expected_distance).abs()
+    speed_next = speed_now.shift(-horizon_steps)
 
-    inconsistent = target_value.notna() & (
-        (target_value < 0)
-        | (kinematic_error > config.quality.max_kinematic_error_meters)
+    if "ElapsedTime" in lap_data.columns:
+        elapsed_time = pd.to_numeric(lap_data["ElapsedTime"], errors="coerce")
+        dt_step = elapsed_time.diff()
+        dt_horizon = elapsed_time.shift(-horizon_steps) - elapsed_time
+        speed_mps = speed_now / 3.6
+        # Integracion trapezoidal por tramo: exacta con aceleracion/frenada constante
+        # sobre malla espacial uniforme (evita falsos positivos en frenadas fuertes).
+        segment_distance = 0.5 * (speed_mps + speed_mps.shift(1)) * dt_step
+        expected_distance = (
+            segment_distance.rolling(horizon_steps, min_periods=horizon_steps)
+            .sum()
+            .shift(-horizon_steps)
+        )
+        kinematic_error = (expected_distance - effective_horizon).abs()
+        valid_horizon = (
+            pd.to_numeric(lap_data[target_column], errors="coerce").notna()
+            if target_column in lap_data.columns
+            else dt_horizon.notna()
+        )
+        inconsistent = valid_horizon & (
+            (dt_horizon <= 0)
+            | (speed_now < 0)
+            | (speed_next < 0)
+            | (kinematic_error > config.quality.max_kinematic_error_meters)
+        )
+        return inconsistent.astype("int8")
+
+    next_speed_values = (
+        pd.to_numeric(lap_data["y_speed_next"], errors="coerce")
+        if "y_speed_next" in lap_data.columns
+        else pd.Series(1.0, index=lap_data.index)
     )
+    inconsistent = (next_speed_values < 0) | (speed_now < 0)
     return inconsistent.astype("int8")
 
 

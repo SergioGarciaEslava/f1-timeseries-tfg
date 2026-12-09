@@ -62,7 +62,7 @@ TELEMETRY_COLUMNS = [
     "Throttle",
     "Brake",
     "RPM",
-    "y_delta_d_1s",
+    config.train.target_column,
 ]
 
 

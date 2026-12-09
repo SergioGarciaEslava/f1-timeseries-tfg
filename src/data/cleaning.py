@@ -46,7 +46,7 @@ def unir_meteorologia_en_vuelta(
     available_weather_columns = [
         column for column in WEATHER_COLUMNS if column in weather_data.columns
     ]
-    if "Time" not in available_weather_columns:
+    if "Time" not in available_weather_columns or "Time" not in lap_data.columns:
         return lap_data
 
     lap_data_sorted = lap_data.sort_values("Time").copy()

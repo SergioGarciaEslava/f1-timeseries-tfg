@@ -11,7 +11,19 @@ from src.data.quality import COLUMNAS_CALIDAD_DATOS
 
 CATEGORICAL_COLUMNS = ["GP", "Driver", "Team", "Compound", "FreshTyre"]
 PREDICTION_INFO_COLUMNS = ["LapUID", "Year", "GP", "Driver", "LapNumber", "SampleInLap"]
-DROP_COLUMNS = ["Time", "SessionTime", "Date", *COLUMNAS_CALIDAD_DATOS]
+DROP_COLUMNS = [
+    "Time",
+    "SessionTime",
+    "Date",
+    "ElapsedTime",
+    "SampleInLap",
+    "Distance",
+    "X",
+    "Y",
+    "y_physics_baseline",
+    "y_speed_next",
+    *COLUMNAS_CALIDAD_DATOS,
+]
 
 
 def normalizar_tabla(df: pd.DataFrame) -> pd.DataFrame:
@@ -65,12 +77,22 @@ def codificar_categoricas(
     return enc_train, enc_test
 
 
+def _columnas_a_descartar(drop_extra: list[str] | None = None) -> list[str]:
+    return [
+        "LapUID",
+        config.train.target_column,
+        *DROP_COLUMNS,
+        *(drop_extra or []),
+    ]
+
+
 def preparar_variables(
     train_data: pd.DataFrame,
     test_data: pd.DataFrame,
+    drop_extra: list[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, pd.DataFrame]:
     """Prepara features, target y metadatos para train y test."""
-    drop_cols = ["LapUID", config.train.target_column, *DROP_COLUMNS]
+    drop_cols = _columnas_a_descartar(drop_extra)
     train_feat = train_data.drop(
         columns=[col for col in drop_cols if col in train_data.columns]
     )
@@ -89,16 +111,21 @@ def preparar_variables(
 def construir_contrato_features(
     train_data: pd.DataFrame,
     encoded_train: pd.DataFrame,
+    drop_extra: list[str] | None = None,
 ) -> dict[str, Any]:
     """Extrae metadatos de la matriz OHE para replicarla en inferencia (contrato)."""
-    drop_cols = ["LapUID", config.train.target_column, *DROP_COLUMNS]
+    drop_cols = _columnas_a_descartar(drop_extra)
 
     # Las columnas de entrenamiento son las que recibe el df crudo restando las
     # que se dropean en preparar_variables: ni tiempos ni flags de calidad pueden
     # colarse en la matriz de features.
     training_columns = [col for col in train_data.columns if col not in drop_cols]
 
-    use_cat = [col for col in CATEGORICAL_COLUMNS if col in train_data.columns]
+    use_cat = [
+        col
+        for col in CATEGORICAL_COLUMNS
+        if col in train_data.columns and col not in drop_cols
+    ]
     categorical_categories = {}
 
     for col in use_cat:

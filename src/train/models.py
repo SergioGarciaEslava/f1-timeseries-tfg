@@ -115,7 +115,7 @@ def entrenar_y_evaluar_modelo(
     train_rows: int | None = None,
 ) -> tuple[object, StandardScaler, dict, np.ndarray]:
     """Scale, train, predict and calculate metrics for one model."""
-    scaler = StandardScaler(copy=False)
+    scaler = StandardScaler(copy=False).set_output(transform="pandas")
     x_train_sc = scaler.fit_transform(x_train)
     x_val_sc = scaler.transform(x_val)
     model = construir_modelo_por_nombre(

@@ -10,6 +10,7 @@ import pyarrow.parquet as pq
 
 from src.config import config
 from src.data._summary import escribir_resumen
+from src.data.circuit_geometry import construir_geometria_circuitos_desde_raw
 from src.data.cleaning import normalizar_tipos_y_valores_faltantes
 from src.data.features import (
     anadir_columna_objetivo,
@@ -21,32 +22,60 @@ from src.data.quality import marcar_calidad_telemetria_vuelta
 from src.utils import imprimir_fase, listar_archivos_parquet
 
 BASE_DATASET_FILE = config.paths.interim_data_dir / "base_dataset.parquet"
+GEOMETRY_FILE = config.paths.artifacts_dir / "circuit_geometry.parquet"
 GC_INTERVAL_LAPS = 200
 
 
-def construir_datos_base_vuelta(lap_data: pd.DataFrame) -> pd.DataFrame:
+def _unir_geometria_circuito(
+    lap_data: pd.DataFrame, circuit_geometry: pd.DataFrame | None
+) -> pd.DataFrame:
+    """Anade curvatura y look-ahead del circuito a cada muestra de la vuelta."""
+    if (
+        circuit_geometry is None
+        or circuit_geometry.empty
+        or "GP" not in lap_data.columns
+    ):
+        return lap_data
+
+    geometry_columns = [
+        column
+        for column in circuit_geometry.columns
+        if column not in ("GP", "SampleInLap")
+    ]
+    merged = lap_data.merge(
+        circuit_geometry,
+        on=["GP", "SampleInLap"],
+        how="left",
+    )
+    merged[geometry_columns] = merged[geometry_columns].fillna(0.0)
+    return merged
+
+
+def construir_datos_base_vuelta(
+    lap_data: pd.DataFrame, circuit_geometry: pd.DataFrame | None = None
+) -> pd.DataFrame:
     """Construye target y variables derivadas para una vuelta."""
     lap_data_sorted = lap_data.sort_values("SampleInLap").copy()
+    lap_with_geometry = _unir_geometria_circuito(lap_data_sorted, circuit_geometry)
 
-    lap_with_target = anadir_columna_objetivo(
-        lap_data_sorted,
-        sample_rate_hz=config.signal.sample_rate_hz,
-        target_seconds=config.signal.target_seconds,
-    )
     lap_with_physics = anadir_variables_fisicas(
-        lap_with_target,
-        sample_rate_hz=config.signal.sample_rate_hz,
+        lap_with_geometry,
+        grid_step_meters=config.signal.grid_step_meters,
+    )
+    lap_with_target = anadir_columna_objetivo(
+        lap_with_physics,
+        grid_step_meters=config.signal.grid_step_meters,
+        horizon_meters=config.signal.horizon_meters,
     )
     lap_with_rolling = anadir_variables_ventana_movil(
-        lap_with_physics,
-        sample_rate_hz=config.signal.sample_rate_hz,
-        window_seconds=config.signal.rolling_window_seconds,
+        lap_with_target,
+        window_steps=config.signal.rolling_window_steps,
     )
     lap_with_quality = marcar_calidad_telemetria_vuelta(
         lap_with_rolling,
         target_column=config.train.target_column,
-        target_seconds=config.signal.target_seconds,
-        sample_rate_hz=config.signal.sample_rate_hz,
+        grid_step_meters=config.signal.grid_step_meters,
+        horizon_meters=config.signal.horizon_meters,
     )
 
     lap_ready = lap_with_quality.dropna(subset=[config.train.target_column])
@@ -54,7 +83,9 @@ def construir_datos_base_vuelta(lap_data: pd.DataFrame) -> pd.DataFrame:
 
 
 def procesar_archivo_raw(
-    raw_file: Path, writer: EscritorParquetPorBloques
+    raw_file: Path,
+    writer: EscritorParquetPorBloques,
+    circuit_geometry: pd.DataFrame | None = None,
 ) -> tuple[int, int, int]:
     """Procesa un parquet raw y escribe las vueltas validas en el writer."""
     processed_laps = 0
@@ -67,7 +98,7 @@ def procesar_archivo_raw(
             continue
 
         try:
-            processed_lap = construir_datos_base_vuelta(lap_data)
+            processed_lap = construir_datos_base_vuelta(lap_data, circuit_geometry)
         except Exception as error:
             print(f"  Vuelta {lap_uid} descartada ({error})")
             skipped_exception += 1
@@ -87,15 +118,23 @@ def construir_dataset_base() -> Path | None:
     """Construye el dataset base y lo guarda por bloques en parquet."""
     imprimir_fase("PHASE 2 - BUILD BASE DATASET")
     print(
-        f"Parametros: sample_rate_hz={config.signal.sample_rate_hz} | "
-        f"target_seconds={config.signal.target_seconds} | "
-        f"rolling_window_seconds={config.signal.rolling_window_seconds}"
+        f"Parametros: grid_step_meters={config.signal.grid_step_meters} | "
+        f"horizon_meters={config.signal.horizon_meters} | "
+        f"rolling_window_meters={config.signal.rolling_window_meters}"
     )
 
     raw_files = listar_archivos_parquet(config.paths.raw_data_dir)
     if not raw_files:
         print(f"No se encontraron parquet raw en {config.paths.raw_data_dir}")
         return None
+
+    circuit_geometry = construir_geometria_circuitos_desde_raw(raw_files)
+    if not circuit_geometry.empty:
+        GEOMETRY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        circuit_geometry.to_parquet(GEOMETRY_FILE, index=False)
+        print(f"Geometria de circuitos guardada en: {GEOMETRY_FILE}")
+    else:
+        print("Aviso: no se pudo construir la geometria de circuitos.")
 
     writer = EscritorParquetPorBloques(BASE_DATASET_FILE)
     total_processed_laps = 0
@@ -106,7 +145,7 @@ def construir_dataset_base() -> Path | None:
         for raw_file in raw_files:
             print(f"Procesando raw file: {raw_file.name}")
             processed, skipped_nan, skipped_exception = procesar_archivo_raw(
-                raw_file, writer
+                raw_file, writer, circuit_geometry
             )
             total_processed_laps += processed
             total_skipped_target_nan += skipped_nan

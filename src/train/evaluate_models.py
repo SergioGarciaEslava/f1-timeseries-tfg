@@ -25,9 +25,9 @@ SUMMARY_TABLE_FILE = config.paths.evaluation_dir / "model_comparison.csv"
 MODEL_METADATA_FILE = config.paths.artifacts_dir / "models" / "model_metadata.json"
 # Una figura independiente por metrica (peticion: verlas por separado y legibles).
 METRIC_PLOT_SPECS = [
-    ("MAE", "MAE", "Error (m)", "{:.2f}", False),
-    ("MSE", "MSE", "Error (m²)", "{:.2f}", False),
-    ("RMSE", "RMSE", "Error (m)", "{:.2f}", False),
+    ("MAE", "MAE", "Error (m/s)", "{:.2f}", False),
+    ("MSE", "MSE", "Error (m²/s²)", "{:.2f}", False),
+    ("RMSE", "RMSE", "Error (m/s)", "{:.2f}", False),
     ("R2", "R²", "R²", "{:.4f}", True),
 ]
 METRIC_PLOT_FILES = {
@@ -39,11 +39,6 @@ RESIDUAL_PLOT_FILE = config.paths.evaluation_dir / "residuals_histogram.png"
 TRAIN_RESIDUALS_PLOT_FILE = (
     config.paths.evaluation_dir / "residuals_train_histogram.png"
 )
-
-# Muestras de coche parado (Real ~ 0): el target y_delta_d_1s ~ 0 forma una
-# franja vertical que ensucia el scatter. Se filtran SOLO en el grafico de
-# dispersion (decision de presentacion); no se tocan metricas ni datos.
-STATIONARY_THRESHOLD_M = 1.0
 
 
 def _leer_modelo_final() -> str:
@@ -87,8 +82,9 @@ def crear_grafico_metricas(metrics: pd.DataFrame) -> None:
         axis.set_xticks(positions)
         axis.set_xticklabels(labels, rotation=30, ha="right")
         if is_r2:
-            # Eje recortado a la zona util: todos los modelos saturan cerca de 1.0.
-            lower = max(0.0, float(values.min()) - 0.02)
+            # En target residual algun baseline puede bajar de 0; evitamos recortar barras.
+            min_r2 = float(values.min())
+            lower = min_r2 - 0.05 if min_r2 < 0 else max(0.0, min_r2 - 0.02)
             axis.set_ylim(lower, 1.0 + (1.0 - lower) * 0.08)
         else:
             axis.set_ylim(0, float(values.max()) * 1.18)
@@ -112,11 +108,9 @@ def crear_grafico_dispersion(predictions: pd.DataFrame) -> None:
     if n_models == 0:
         return
 
-    # Se descartan las muestras de coche parado (Real ~ 0) para que la diagonal
-    # quede limpia (decision de presentacion, ver STATIONARY_THRESHOLD_M).
-    moving = predictions[predictions["y_true"] >= STATIONARY_THRESHOLD_M]
-    if moving.empty:
-        moving = predictions
+    # En v2 el target es un residuo de velocidad con signo: no se filtra por
+    # umbral (descartaria frenadas con residuo negativo).
+    moving = predictions
 
     n_cols = min(3, n_models)
     n_rows = int(np.ceil(n_models / n_cols))
@@ -127,6 +121,7 @@ def crear_grafico_dispersion(predictions: pd.DataFrame) -> None:
         squeeze=False,
     )
 
+    lower_limit = float(np.nanpercentile(moving["y_true"], 0.1))
     upper_limit = float(np.nanpercentile(moving["y_true"], 99.9))
 
     for i, pred_col in enumerate(pred_columns):
@@ -141,28 +136,28 @@ def crear_grafico_dispersion(predictions: pd.DataFrame) -> None:
             edgecolors="none",
         )
         ax.plot(
-            [0, upper_limit],
-            [0, upper_limit],
+            [lower_limit, upper_limit],
+            [lower_limit, upper_limit],
             linestyle="--",
             color=style.COLOR_HIGHLIGHT,
             linewidth=1.2,
             label="y = x",
         )
-        ax.set_xlim(0, upper_limit)
-        ax.set_ylim(0, upper_limit)
+        ax.set_xlim(lower_limit, upper_limit)
+        ax.set_ylim(lower_limit, upper_limit)
         ax.set_aspect("equal", adjustable="box")
         ax.set_title(style.short_label(model_name))
         if i % n_cols == 0:
-            ax.set_ylabel("Predicho (m)")
+            ax.set_ylabel("Predicho (m/s)")
         if i // n_cols == n_rows - 1:
-            ax.set_xlabel("Real (m)")
+            ax.set_xlabel("Real (m/s)")
 
     for j in range(n_models, n_rows * n_cols):
         axes[j // n_cols][j % n_cols].axis("off")
 
     axes[0][0].legend(loc="upper left")
     fig.suptitle(
-        "Predicho vs real por modelo (muestras de coche parado filtradas)",
+        "Predicho vs real por modelo (residuo de velocidad)",
         fontsize=13,
         fontweight="bold",
     )
@@ -211,7 +206,7 @@ def crear_grafico_residuos(predictions: pd.DataFrame) -> None:
         )
     ax.axvline(0, color=style.COLOR_ZERO_LINE, linewidth=1)
     ax.set_yscale("log")
-    ax.set_xlabel("Residuo = predicho − real (m)")
+    ax.set_xlabel("Residuo = predicho − real (m/s)")
     ax.set_ylabel("Frecuencia (escala log)")
     ax.set_title("Distribución de residuos por modelo")
     ax.legend(title="Modelo", ncol=2)
@@ -253,7 +248,7 @@ def crear_grafico_residuos_train() -> None:
     ):
         ax.hist(residuals, bins=bins, color=style.COLOR_HIGHLIGHT, alpha=0.75)
         ax.axvline(0, color=style.COLOR_ZERO_LINE, linewidth=1)
-        ax.set_xlabel("Residuo = predicho − real (m)")
+        ax.set_xlabel("Residuo = predicho − real (m/s)")
         if log_scale:
             ax.set_yscale("log")
             ax.set_ylabel("Frecuencia (escala log)")
@@ -265,9 +260,9 @@ def crear_grafico_residuos_train() -> None:
     stats_text = (
         f"sesgo = {skew(residuals):+.2f}\n"
         f"curtosis = {kurtosis(residuals):+.0f}\n"
-        f"mediana = {np.median(residuals):+.2f} m\n"
-        f"|residuo| ≤ 1 m: {np.mean(np.abs(residuals) <= 1.0) * 100:.1f}%\n"
-        f"rango: [{residuals.min():+.0f}, {residuals.max():+.0f}] m"
+        f"mediana = {np.median(residuals):+.2f} m/s\n"
+        f"|residuo| ≤ 1 m/s: {np.mean(np.abs(residuals) <= 1.0) * 100:.1f}%\n"
+        f"rango: [{residuals.min():+.0f}, {residuals.max():+.0f}] m/s"
     )
     axes[0].text(
         0.02,

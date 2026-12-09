@@ -15,43 +15,34 @@ import tsfel
 from src.config import config
 
 
-def anadir_columna_objetivo(
-    lap_data: pd.DataFrame, sample_rate_hz: int, target_seconds: int
-) -> pd.DataFrame:
-    """Anade y_delta_d_1s como distancia recorrida en los siguientes segundos.
-
-    Recibe:
-        lap_data: DataFrame con las muestras de una vuelta.
-        sample_rate_hz: Frecuencia de muestreo expresada en hercios.
-        target_seconds: Numero de segundos hacia delante usados para el objetivo.
-
-    Devuelve:
-        Un `DataFrame` con el resultado de la operacion.
-    """
-    rows_ahead = int(sample_rate_hz * target_seconds)
-    data_with_target = lap_data.copy()
-    data_with_target["y_delta_d_1s"] = (
-        data_with_target["Distance"].shift(-rows_ahead) - data_with_target["Distance"]
-    )
-    return data_with_target
+def _aceleracion_torricelli(speed_mps: pd.Series, grid_step_meters: float) -> pd.Series:
+    """Aceleracion longitudinal causal desde v^2 = v0^2 + 2 a ds."""
+    return (speed_mps**2 - speed_mps.shift(1) ** 2) / (2.0 * grid_step_meters)
 
 
 def anadir_variables_fisicas(
-    lap_data: pd.DataFrame, sample_rate_hz: int
+    lap_data: pd.DataFrame, grid_step_meters: float | None = None
 ) -> pd.DataFrame:
-    """Anade variables fisicas simples a partir de velocidad y trayectoria.
+    """Anade aceleracion, cambio de rumbo y aceleracion lateral a una vuelta.
 
     Recibe:
-        lap_data: DataFrame con las muestras de una vuelta.
-        sample_rate_hz: Frecuencia de muestreo expresada en hercios.
+        lap_data: DataFrame con las muestras de una vuelta en malla espacial.
+        grid_step_meters: Separacion espacial entre muestras consecutivas.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
+    ds = float(
+        grid_step_meters
+        if grid_step_meters is not None
+        else config.signal.grid_step_meters
+    )
     data_with_features = lap_data.copy()
 
     speed_meters_per_second = data_with_features["Speed"] / 3.6
-    data_with_features["Acceleration"] = speed_meters_per_second.diff() * sample_rate_hz
+    data_with_features["Acceleration"] = _aceleracion_torricelli(
+        speed_meters_per_second, ds
+    )
 
     delta_x = data_with_features["X"].diff()
     delta_y = data_with_features["Y"].diff()
@@ -63,19 +54,85 @@ def anadir_variables_fisicas(
 
     data_with_features["Acceleration"] = data_with_features["Acceleration"].fillna(0.0)
     data_with_features["AngleChange"] = data_with_features["AngleChange"].fillna(0.0)
+
+    if "Curvature" in data_with_features.columns:
+        curvature = (
+            pd.to_numeric(data_with_features["Curvature"], errors="coerce")
+            .abs()
+            .fillna(0.0)
+        )
+        data_with_features["LateralAcceleration"] = (
+            speed_meters_per_second**2 * curvature
+        )
+    else:
+        data_with_features["LateralAcceleration"] = 0.0
     return data_with_features
+
+
+def anadir_columna_objetivo(
+    lap_data: pd.DataFrame,
+    grid_step_meters: float | None = None,
+    horizon_meters: float | None = None,
+) -> pd.DataFrame:
+    """Anade el target hibrido: residuo de velocidad frente a la fisica Torricelli.
+
+    Recibe:
+        lap_data: DataFrame con las muestras de una vuelta.
+        grid_step_meters: Separacion espacial entre muestras consecutivas.
+        horizon_meters: Horizonte espacial de prediccion en metros.
+
+    Devuelve:
+        Un `DataFrame` con `y_physics_baseline`, `y_speed_next` y el residuo.
+    """
+    ds = float(
+        grid_step_meters
+        if grid_step_meters is not None
+        else config.signal.grid_step_meters
+    )
+    horizon = float(
+        horizon_meters if horizon_meters is not None else config.signal.horizon_meters
+    )
+    steps_ahead = max(1, int(round(horizon / ds)))
+    effective_horizon = steps_ahead * ds
+
+    data_with_target = lap_data.copy()
+    speed_now = data_with_target["Speed"] / 3.6
+    if "Acceleration" in data_with_target.columns:
+        longitudinal_acceleration = data_with_target["Acceleration"]
+    else:
+        longitudinal_acceleration = _aceleracion_torricelli(speed_now, ds).fillna(0.0)
+
+    speed_physics = np.sqrt(
+        np.maximum(
+            0.0, speed_now**2 + 2.0 * longitudinal_acceleration * effective_horizon
+        )
+    )
+    speed_next = speed_now.shift(-steps_ahead)
+
+    data_with_target["y_physics_baseline"] = speed_physics
+    data_with_target["y_speed_next"] = speed_next
+    data_with_target["y_speed_residual_mps"] = speed_next - speed_physics
+    return data_with_target
 
 
 def anadir_variables_ventana_movil(
     lap_data: pd.DataFrame,
-    sample_rate_hz: int,
-    window_seconds: int,
+    window_steps: int | None = None,
 ) -> pd.DataFrame:
     """min_periods=1 para evitar perder las primeras muestras de la vuelta; sin drop para conservar el indice original."""
     data_with_rolling = lap_data.copy()
-    window_size = int(sample_rate_hz * window_seconds)
+    window_size = int(
+        window_steps if window_steps is not None else config.signal.rolling_window_steps
+    )
 
-    continuous_signals = ["Speed", "Throttle", "RPM", "Acceleration", "AngleChange"]
+    continuous_signals = [
+        "Speed",
+        "Throttle",
+        "RPM",
+        "Acceleration",
+        "AngleChange",
+        "LateralAcceleration",
+    ]
     discrete_signals = ["Brake", "DRS", "nGear"]
     rolling_columns: list[str] = []
 
@@ -228,8 +285,12 @@ def extraer_variables_tsfel_por_vuelta(
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    window_size = int(config.signal.sample_rate_hz * config.tsfel.window_seconds)
+    window_size = max(
+        2,
+        int(round(config.tsfel.window_meters / config.signal.grid_step_meters)),
+    )
     step_size = int(config.tsfel.step)
+    spatial_frequency = 1.0 / config.signal.grid_step_meters
 
     if len(lap_data) < window_size:
         return pd.DataFrame(index=lap_data.index)
@@ -254,7 +315,7 @@ def extraer_variables_tsfel_por_vuelta(
         tsfel_data = tsfel.time_series_features_extractor(
             filtered_tsfel_config,
             tsfel_input,
-            fs=config.signal.sample_rate_hz,
+            fs=spatial_frequency,
             window_size=window_size,
             step=step_size,
             overlap=overlap,

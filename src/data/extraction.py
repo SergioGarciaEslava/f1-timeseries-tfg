@@ -1,4 +1,4 @@
-"""Fase 1: extrae telemetria limpia a 1 Hz con FastF1 y la guarda en parquet."""
+"""Fase 1: extrae telemetria limpia en malla espacial (10 m) con FastF1."""
 
 from __future__ import annotations
 
@@ -7,68 +7,17 @@ import pandas as pd
 
 from src.config import config
 from src.data._summary import escribir_resumen
-from src.data.cleaning import unir_meteorologia_en_vuelta
-from src.data.cleaning import es_vuelta_limpia
-from src.data.quality import detectar_huecos_temporales_brutos
+from src.data.cleaning import es_vuelta_limpia, unir_meteorologia_en_vuelta
+from src.data.spatial_grid import (
+    TELEMETRY_COLUMNS,
+    remuestrear_vuelta_en_malla_espacial,
+)
 from src.utils import (
     construir_identificador_vuelta,
     asegurar_directorios,
     imprimir_fase,
     crear_nombre_seguro,
 )
-
-TELEMETRY_COLUMNS = [
-    "Time",
-    "SessionTime",
-    "Date",
-    "Speed",
-    "RPM",
-    "Throttle",
-    "Brake",
-    "DRS",
-    "nGear",
-    "X",
-    "Y",
-    "Distance",
-    "quality_raw_gap",
-]
-
-
-def _construir_regla_remuestreo(sample_rate_hz: int) -> str:
-    """Convierte una frecuencia en Hz en una regla de resample para pandas.
-
-    Recibe:
-        sample_rate_hz: Frecuencia de muestreo expresada en hercios.
-
-    Devuelve:
-        Una cadena con el resultado.
-    """
-    milliseconds = int(round(1000 / sample_rate_hz))
-    return f"{milliseconds}ms"
-
-
-def _normalizar_canal_entero(
-    telemetry: pd.DataFrame, column_name: str, dtype: str
-) -> None:
-    """Normaliza un canal discreto y lo convierte al tipo entero indicado.
-
-    Recibe:
-        telemetry: DataFrame con los canales de telemetria a normalizar.
-        column_name: Nombre de la columna o canal que se quiere tratar.
-        dtype: Tipo numerico final que se quiere aplicar al canal.
-
-    Devuelve:
-        No devuelve ningun valor.
-    """
-    if column_name not in telemetry.columns:
-        return
-
-    telemetry[column_name] = (
-        pd.to_numeric(telemetry[column_name], errors="coerce")
-        .ffill()
-        .fillna(0)
-        .astype(dtype)
-    )
 
 
 def obtener_vueltas_limpias_por_piloto(session, driver: str):
@@ -102,7 +51,7 @@ def obtener_vueltas_limpias_por_piloto(session, driver: str):
 
 
 def extraer_telemetria_vuelta(lap) -> pd.DataFrame:
-    """Extrae la telemetria de una vuelta a frecuencia fija.
+    """Extrae la telemetria de una vuelta remuestreada en malla espacial.
 
     Recibe:
         lap: Vuelta individual sobre la que trabaja la funcion.
@@ -110,49 +59,13 @@ def extraer_telemetria_vuelta(lap) -> pd.DataFrame:
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    resample_rule = _construir_regla_remuestreo(config.signal.sample_rate_hz)
-
     car_data = lap.get_car_data(interpolate_edges=True).add_distance()
     position_data = lap.get_pos_data(interpolate_edges=True)
 
-    resampled_car_data = car_data.resample_channels(rule=resample_rule)
-    resampled_position_data = position_data.resample_channels(rule=resample_rule)
-
-    timestamp_column = "Date" if "Date" in resampled_car_data.columns else "Time"
-    resampled_car_data["quality_raw_gap"] = detectar_huecos_temporales_brutos(
-        car_data,
-        resampled_car_data[timestamp_column],
-    )
-
-    position_columns = [
-        column
-        for column in ["Date", "X", "Y"]
-        if column in resampled_position_data.columns
-    ]
-    telemetry = resampled_car_data.merge(
-        resampled_position_data[position_columns],
-        on="Date",
-        how="left",
-    )
-    telemetry = telemetry.sort_values("Date", kind="mergesort").reset_index(drop=True)
-
-    if "X" in telemetry.columns:
-        telemetry["X"] = pd.to_numeric(telemetry["X"], errors="coerce").ffill()
-    if "Y" in telemetry.columns:
-        telemetry["Y"] = pd.to_numeric(telemetry["Y"], errors="coerce").ffill()
-
-    _normalizar_canal_entero(telemetry, "Brake", "int8")
-    _normalizar_canal_entero(telemetry, "DRS", "int16")
-    _normalizar_canal_entero(telemetry, "nGear", "int8")
-    _normalizar_canal_entero(telemetry, "quality_raw_gap", "int8")
-
-    available_columns = [
-        column for column in TELEMETRY_COLUMNS if column in telemetry.columns
-    ]
-    if "Distance" not in available_columns:
+    telemetry = remuestrear_vuelta_en_malla_espacial(car_data, position_data)
+    if telemetry.empty or "Distance" not in telemetry.columns:
         return pd.DataFrame()
-
-    return telemetry[available_columns].copy()
+    return telemetry
 
 
 def construir_metadatos_vuelta(
@@ -200,7 +113,8 @@ def anadir_metadatos_vuelta(
     for column_name, value in metadata.items():
         lap_with_metadata[column_name] = value
 
-    lap_with_metadata["SampleInLap"] = range(len(lap_with_metadata))
+    if "SampleInLap" not in lap_with_metadata.columns:
+        lap_with_metadata["SampleInLap"] = range(len(lap_with_metadata))
     return lap_with_metadata
 
 
@@ -265,7 +179,7 @@ def ejecutar_extraccion() -> None:
     print(
         f"Parametros: years={config.extract.years} | "
         f"session={config.extract.session_type} | "
-        f"sample_rate_hz={config.signal.sample_rate_hz} | "
+        f"grid_step_meters={config.signal.grid_step_meters} | "
         f"max_laps_per_driver={config.extract.max_laps_per_driver}"
     )
 

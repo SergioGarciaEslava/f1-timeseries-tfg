@@ -18,7 +18,11 @@ from src.data.splitting import (
     dividir_vueltas_cronologicamente,
 )
 from src.train.artifact_paths import FINAL_DATASET_FILE, SPLIT_INFO_FILE
-from src.train.preprocessing import DROP_COLUMNS, normalizar_tabla
+from src.train.preprocessing import (
+    DROP_COLUMNS,
+    PREDICTION_INFO_COLUMNS,
+    normalizar_tabla,
+)
 
 SELECTED_TSFEL_FILE = (
     config.paths.feature_selection_dir / "selected_tsfel_features.json"
@@ -199,7 +203,13 @@ def guardar_informacion_division(
 def obtener_columnas_entrenamiento() -> list[str]:
     """Lee el esquema parquet y descarta columnas que no usa entrenamiento."""
     schema_columns = _nombres_esquema_final()
-    columns = [column for column in schema_columns if column not in DROP_COLUMNS]
+    # Conservamos PREDICTION_INFO_COLUMNS (p.ej. SampleInLap) al leer el parquet
+    # para los metadatos de predictions.parquet; preparar_variables las excluye de X.
+    columns = [
+        column
+        for column in schema_columns
+        if column not in DROP_COLUMNS or column in PREDICTION_INFO_COLUMNS
+    ]
 
     if not TRAIN_TSFEL_MAX_FEATURES:
         return columns

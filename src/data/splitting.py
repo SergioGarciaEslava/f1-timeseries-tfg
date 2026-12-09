@@ -137,6 +137,46 @@ def split_lap_ids(lap_metadata: pd.DataFrame) -> tuple[list[str], list[str]]:
     return train_laps, test_laps
 
 
+def dividir_por_circuito_reservado(
+    lap_metadata: pd.DataFrame,
+    held_out_gps: list[str],
+) -> tuple[list[str], list[str]]:
+    """Divide por circuito dejando fuera los GP reservados para test.
+
+    Recibe:
+        lap_metadata: DataFrame con al menos `LapUID` (y opcionalmente `GP`, `Year`).
+        held_out_gps: Nombres de GP que se reservan integramente para test.
+
+    Devuelve:
+        `(train_laps, test_laps)` disjuntos por GP y ordenados por calendario.
+    """
+    if not held_out_gps:
+        raise ValueError("held_out_gps no puede estar vacio.")
+
+    ordenadas = lap_metadata.drop_duplicates("LapUID").copy()
+    if ordenadas.empty:
+        raise ValueError("lap_metadata no contiene vueltas.")
+
+    extraidas = ordenadas["LapUID"].astype(str).str.extract(_LAP_UID_PATTERN)
+    ordenadas["GP"] = _rellenar_con_fallback(ordenadas, "GP", extraidas[1].fillna(""))
+    try:
+        ordenadas = ordenar_vueltas_por_calendario(ordenadas)
+    except (KeyError, ValueError):
+        ordenadas = ordenadas.sort_values("LapUID", kind="mergesort")
+
+    gps_normalizados = {crear_nombre_seguro(gp) for gp in held_out_gps}
+    reservado = ordenadas["GP"].map(crear_nombre_seguro).isin(gps_normalizados)
+
+    train_laps = ordenadas.loc[~reservado, "LapUID"].astype(str).tolist()
+    test_laps = ordenadas.loc[reservado, "LapUID"].astype(str).tolist()
+    if not train_laps or not test_laps:
+        raise ValueError(
+            "El split por circuito reservado dejo un lado vacio: revisa "
+            f"held_out_gps={held_out_gps} frente a los GP disponibles."
+        )
+    return train_laps, test_laps
+
+
 def guardar_asignacion_vueltas(
     path: Path,
     train_laps: list[str],

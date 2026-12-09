@@ -43,6 +43,12 @@ METADATA_COLUMNS = [
     "Time",
     "SessionTime",
     "Date",
+    "ElapsedTime",
+    "Distance",
+    "X",
+    "Y",
+    "y_physics_baseline",
+    "y_speed_next",
 ]
 
 
@@ -333,7 +339,7 @@ def ejecutar_seleccion_tsfel() -> None:
     imprimir_fase("PHASE 3 - TSFEL FEATURE SELECTION")
     config.paths.feature_selection_dir.mkdir(parents=True, exist_ok=True)
     print(
-        f"Parametros: window_seconds={config.tsfel.window_seconds} | "
+        f"Parametros: window_meters={config.tsfel.window_meters} | "
         f"step={config.tsfel.step} | max_features={config.tsfel.max_features} | "
         f"corr_threshold={config.tsfel.correlation_threshold} | "
         f"min_mi={config.tsfel.min_mutual_info} | "

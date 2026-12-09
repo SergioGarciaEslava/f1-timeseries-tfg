@@ -99,19 +99,22 @@ def test_soporta_colision_de_nombres_entre_candidatas_y_existentes():
 
 
 def test_construir_matriz_tsfel_filtra_calidad_despues_de_ventanas():
-    n_rows = 12
+    n_rows = 20
+    dirty_index = 15
+    speeds = [200.0 + i for i in range(n_rows)]
+    speeds[dirty_index] = 207.0
     lap = pd.DataFrame(
         {
             "LapUID": ["2021_Bahrain_HAM_lap_1"] * n_rows,
             "SampleInLap": list(range(n_rows)),
-            "Speed": [200.0 + i for i in range(n_rows)],
+            "Speed": speeds,
             "Throttle": [100.0] * n_rows,
             "RPM": [11000.0 + 10 * i for i in range(n_rows)],
             "Acceleration": [0.5] * n_rows,
             "AngleChange": [0.01] * n_rows,
-            "Speed_mean": [200.0 + i for i in range(n_rows)],
-            "y_delta_d_1s": [55.0] * n_rows,
-            "quality_is_clean": [1 if i != 7 else 0 for i in range(n_rows)],
+            "Speed_mean": speeds,
+            "y_speed_residual_mps": [55.0] * n_rows,
+            "quality_is_clean": [1 if i != dirty_index else 0 for i in range(n_rows)],
         }
     )
 
@@ -120,11 +123,11 @@ def test_construir_matriz_tsfel_filtra_calidad_despues_de_ventanas():
         existing_feature_columns=["Speed_mean"],
     )
 
-    # Ventana de 5 muestras sobre 12 filas -> 8 ventanas (indices 4..11);
-    # excluir la fila sucia en indice 7 deja exactamente 7 filas alineadas.
-    assert len(tsfel_features) == 7
-    assert len(target) == 7
-    assert len(existing) == 7
+    # Ventana de 10 muestras (100 m / 10 m) sobre 20 filas -> 11 ventanas
+    # (indices 9..19); excluir la fila sucia en indice 15 deja 10 alineadas.
+    assert len(tsfel_features) == 10
+    assert len(target) == 10
+    assert len(existing) == 10
     assert 207.0 not in existing["Speed_mean"].tolist()
 
 
@@ -135,7 +138,7 @@ def test_construir_datos_finales_conserva_vuelta_si_tsfel_seleccionadas_esta_vac
             "SampleInLap": list(range(6)),
             "Speed": [200.0] * 6,
             "Speed_mean": [200.0] * 6,
-            "y_delta_d_1s": [55.0] * 6,
+            "y_speed_residual_mps": [55.0] * 6,
         }
     )
 

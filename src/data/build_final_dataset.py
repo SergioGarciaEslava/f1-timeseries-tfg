@@ -77,8 +77,8 @@ def construir_dataset_final() -> Path | None:
 
     imprimir_fase(f"PHASE 4 - BUILD FINAL DATASET ({phase_mode})")
     print(
-        f"Parametros: window_seconds={config.tsfel.window_seconds} | "
-        f"step={config.tsfel.step} | sample_rate_hz={config.signal.sample_rate_hz} | "
+        f"Parametros: window_meters={config.tsfel.window_meters} | "
+        f"step={config.tsfel.step} | grid_step_meters={config.signal.grid_step_meters} | "
         f"parallel_workers={parallel_workers} | laps_per_chunk={LAPS_PER_CHUNK}"
     )
 

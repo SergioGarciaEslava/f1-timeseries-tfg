@@ -79,14 +79,29 @@ class ExtractConfig:
 
 @dataclass
 class SignalConfig:
-    sample_rate_hz: int = 1
-    target_seconds: int = 1
-    rolling_window_seconds: int = 5
+    # Malla espacial uniforme: todas las senales se remuestrean cada 10 m.
+    grid_step_meters: float = 10.0
+    horizon_meters: float = 50.0
+    rolling_window_meters: float = 100.0
+    # FastF1 entrega X, Y en decimetros (1/10 m).
+    position_scale_to_meters: float = 0.1
+    centerline_smoothing_window: int = 5
+    lookahead_distances_meters: tuple[int, ...] = (50, 100, 200)
+    # Curvatura 1/R: umbral 0.005 equivale a radios menores de 200 m.
+    corner_curvature_threshold: float = 0.005
+
+    @property
+    def horizon_steps(self) -> int:
+        return max(1, int(round(self.horizon_meters / self.grid_step_meters)))
+
+    @property
+    def rolling_window_steps(self) -> int:
+        return max(1, int(round(self.rolling_window_meters / self.grid_step_meters)))
 
 
 @dataclass
 class TsfelConfig:
-    window_seconds: int = 5
+    window_meters: float = 100.0
     step: int = 1
     input_columns: list = field(
         default_factory=lambda: [
@@ -95,6 +110,7 @@ class TsfelConfig:
             "RPM",
             "Acceleration",
             "AngleChange",
+            "LateralAcceleration",
         ]
     )
     selection_max_laps: int = 500
@@ -115,7 +131,7 @@ class DataQualityConfig:
 
 @dataclass
 class TrainConfig:
-    target_column: str = "y_delta_d_1s"
+    target_column: str = "y_speed_residual_mps"
     test_lap_ratio: float = 0.20
     calibration_lap_ratio: float = 0.10
     calibration_max_rows: Optional[int] = 200000
