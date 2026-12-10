@@ -123,6 +123,7 @@ def _tabla_contrato() -> pd.DataFrame:
             "quality_throttle_sentinel": [0, 0],
             "quality_raw_gap": [0, 0],
             "quality_kinematic_inconsistent": [0, 0],
+            "quality_speed_spike": [0, 0],
             "quality_is_clean": [1, 1],
         }
     )

@@ -16,7 +16,6 @@ from src.train.data_loading import (
     cargar_tabla_division,
     dividir_por_vuelta,
     muestrear_vueltas_por_ano,
-    obtener_columnas_entrenamiento,
 )
 from src.train.preprocessing import reconstruir_matriz_features
 from src.utils import asegurar_directorios, imprimir_fase

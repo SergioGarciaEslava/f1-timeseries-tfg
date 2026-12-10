@@ -12,12 +12,15 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 from scipy.signal import savgol_filter
+from scipy.spatial import cKDTree
 
 from src.config import config
 
 GEOMETRY_COLUMNS = [
     "GP",
     "SampleInLap",
+    "X_ref_m",
+    "Y_ref_m",
     "CurvatureSigned",
     "Curvature",
     "Curvature_ahead_50m",
@@ -28,6 +31,9 @@ GEOMETRY_COLUMNS = [
     "DistanceToNextCorner",
 ]
 RAW_GEOMETRY_COLUMNS = ["GP", "SampleInLap", "X", "Y"]
+# Coordenadas de referencia: se persisten en la tabla pero nunca se unen a la vuelta.
+REFERENCE_COLUMNS = ("GP", "SampleInLap", "X_ref_m", "Y_ref_m")
+PROJECTION_NEIGHBOURS = 8
 
 
 def _seleccionar_muestras_limpias(laps_df: pd.DataFrame) -> pd.DataFrame:
@@ -197,7 +203,8 @@ def calcular_curvatura_y_lookahead(
         corner_curvature_threshold: Curvatura minima para considerar curva.
 
     Devuelve:
-        Un `DataFrame` con las features de geometria por (GP, SampleInLap).
+        Un `DataFrame` con `X_ref_m`, `Y_ref_m` y las features de geometria
+        por (GP, SampleInLap).
     """
     step = float(
         grid_step_meters
@@ -226,6 +233,8 @@ def calcular_curvatura_y_lookahead(
             corner_threshold,
         )
         geometry_frame = pd.DataFrame(features)
+        geometry_frame.insert(0, "Y_ref_m", group["Y_ref_m"].to_numpy(dtype=float))
+        geometry_frame.insert(0, "X_ref_m", group["X_ref_m"].to_numpy(dtype=float))
         geometry_frame.insert(0, "SampleInLap", group["SampleInLap"].to_numpy())
         geometry_frame.insert(0, "GP", gp)
         geometry_frames.append(geometry_frame)
@@ -268,3 +277,135 @@ def construir_geometria_circuitos_desde_raw(
     laps_df = pd.concat(lap_frames, ignore_index=True)
     centerline = construir_linea_central_circuito(laps_df)
     return calcular_curvatura_y_lookahead(centerline)
+
+
+def _construir_indice_espacial_gp(
+    gp_geometry: pd.DataFrame,
+) -> tuple[cKDTree, np.ndarray]:
+    """Construye el cKDTree de la centerline de un GP y sus SampleInLap asociados."""
+    reference_xy = gp_geometry[["X_ref_m", "Y_ref_m"]].to_numpy(dtype=float)
+    return cKDTree(reference_xy), gp_geometry["SampleInLap"].to_numpy()
+
+
+def _proyectar_muestras_a_centerline(
+    lap_xy_m: np.ndarray,
+    lap_samples: np.ndarray | None,
+    tree: cKDTree,
+    reference_samples: np.ndarray,
+    window_samples: int,
+    max_distance_m: float,
+) -> np.ndarray:
+    """Devuelve el SampleInLap de la centerline mas cercano a cada (X, Y).
+
+    Se consultan los `k` vecinos mas cercanos (ordenados por distancia). Si se
+    conoce el progreso `SampleInLap`, se prefiere el primer vecino cuya distancia
+    circular en muestras cae dentro de `window_samples` y a menos de
+    `max_distance_m`: en horquillas o cruces el tramo opuesto puede estar mas
+    cerca en (X, Y) pero queda lejos en progreso de vuelta. Si ningun vecino
+    cumple, se usa el vecino global mas cercano.
+    """
+    n_reference = len(reference_samples)
+    k = min(PROJECTION_NEIGHBOURS, n_reference)
+    distances, positions = tree.query(lap_xy_m, k=k)
+    distances = distances.reshape(len(lap_xy_m), k)
+    positions = positions.reshape(len(lap_xy_m), k)
+    chosen = positions[:, 0]
+    if lap_samples is None:
+        return reference_samples[chosen]
+
+    sample_gap = np.abs(reference_samples[positions] - lap_samples[:, None])
+    circular_gap = np.minimum(sample_gap, n_reference - sample_gap)
+    acceptable = (circular_gap <= window_samples) & (distances <= max_distance_m)
+    has_acceptable = acceptable.any(axis=1)
+    first_acceptable = acceptable.argmax(axis=1)
+    rows = np.arange(len(lap_xy_m))
+    chosen = np.where(has_acceptable, positions[rows, first_acceptable], chosen)
+    return reference_samples[chosen]
+
+
+def proyectar_geometria_a_vuelta(
+    lap_data: pd.DataFrame,
+    circuit_geometry: pd.DataFrame | None,
+    position_scale_to_meters: float | None = None,
+    kdtree_cache: dict | None = None,
+) -> pd.DataFrame:
+    """Anade curvatura y look-ahead del circuito proyectando cada muestra en (X, Y).
+
+    Unir por `SampleInLap` arrastra la deriva acumulada de `Distance` (40-50 m al
+    final de vuelta en Monaco). Aqui cada muestra se asigna al punto de la
+    centerline mas cercano a su posicion real. Si faltan `X`/`Y` en la vuelta o
+    `X_ref_m`/`Y_ref_m` en la geometria (o una muestra no tiene posicion), se
+    usa su propio `SampleInLap` como antes.
+
+    Recibe:
+        lap_data: Muestras de una vuelta con `GP`, `SampleInLap` y opcionalmente `X`, `Y`.
+        circuit_geometry: Tabla de `calcular_curvatura_y_lookahead`.
+        position_scale_to_meters: Factor para pasar `X`, `Y` de la vuelta a metros.
+        kdtree_cache: Diccionario opcional `GP -> (cKDTree, SampleInLap)` reutilizable.
+
+    Devuelve:
+        Copia de `lap_data` con las columnas de geometria (sin `X_ref_m`/`Y_ref_m`).
+    """
+    if circuit_geometry is None or circuit_geometry.empty or "GP" not in lap_data:
+        return lap_data
+
+    feature_columns = [
+        column for column in circuit_geometry.columns if column not in REFERENCE_COLUMNS
+    ]
+    scale = float(
+        position_scale_to_meters
+        if position_scale_to_meters is not None
+        else config.signal.position_scale_to_meters
+    )
+    window_samples = int(
+        round(
+            config.signal.centerline_projection_window_meters
+            / config.signal.grid_step_meters
+        )
+    )
+    max_distance_m = config.signal.centerline_projection_max_distance_meters
+    can_project = {"X", "Y"}.issubset(lap_data.columns) and {
+        "X_ref_m",
+        "Y_ref_m",
+    }.issubset(circuit_geometry.columns)
+    cache = kdtree_cache if kdtree_cache is not None else {}
+
+    matched_samples = pd.to_numeric(lap_data["SampleInLap"], errors="coerce")
+    matched_samples = matched_samples.to_numpy(dtype=float).copy()
+    if can_project:
+        lap_xy_m = lap_data[["X", "Y"]].to_numpy(dtype=float) * scale
+        has_position = np.isfinite(lap_xy_m).all(axis=1)
+        gp_values = lap_data["GP"].to_numpy()
+        for gp in pd.unique(gp_values):
+            rows = np.flatnonzero((gp_values == gp) & has_position)
+            gp_geometry = circuit_geometry[circuit_geometry["GP"] == gp]
+            if rows.size == 0 or gp_geometry.empty:
+                continue
+            if gp not in cache:
+                cache[gp] = _construir_indice_espacial_gp(gp_geometry)
+            tree, reference_samples = cache[gp]
+            # El progreso SampleInLap solo es fiable si la vuelta mide lo mismo
+            # que la centerline (vueltas truncadas caen al vecino global).
+            comparable = abs(len(rows) - len(reference_samples)) <= window_samples
+            matched_samples[rows] = _proyectar_muestras_a_centerline(
+                lap_xy_m[rows],
+                matched_samples[rows] if comparable else None,
+                tree,
+                reference_samples,
+                window_samples,
+                max_distance_m,
+            )
+
+    geometry_index = pd.MultiIndex.from_frame(
+        circuit_geometry[["GP", "SampleInLap"]].astype({"SampleInLap": float})
+    )
+    lookup = pd.MultiIndex.from_arrays([lap_data["GP"].to_numpy(), matched_samples])
+    geometry_values = (
+        circuit_geometry[feature_columns]
+        .set_axis(geometry_index)
+        .reindex(lookup)
+        .fillna(0.0)
+    )
+    projected = lap_data.copy()
+    projected[feature_columns] = geometry_values.to_numpy()
+    return projected

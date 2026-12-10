@@ -54,15 +54,21 @@ class PipelineConfig:
     run_inspect_anomaly_phase: bool = False
     run_explainability: bool = True
     run_react_export: bool = True
-    parallel_workers: int = 4
+    parallel_workers: int = field(
+        default_factory=lambda: max(1, min(6, (os.cpu_count() or 4) - 2))
+    )
+
+    def __post_init__(self):
+        self.parallel_workers = max(1, int(self.parallel_workers))
 
 
 @dataclass
 class ExtractConfig:
     run_mode: str = "COMPLETO"
     session_type: str = "R"
+    session_name: str = "Race"
     clean_track_status: str = "1"
-    years: list = field(default_factory=lambda: [2021, 2022, 2023, 2024, 2025])
+    years: list = field(default_factory=lambda: [2023, 2024, 2025, 2026])
     gps_by_year: dict = field(default_factory=lambda: FULL_GPS_BY_YEAR)
     drivers_by_year: dict = field(default_factory=lambda: FULL_DRIVERS_BY_YEAR)
     use_small_sample: bool = False
@@ -78,6 +84,15 @@ class ExtractConfig:
 
 
 @dataclass
+class OpenF1Config:
+    base_url: str = "https://api.openf1.org/v1"
+    min_request_interval_seconds: float = 0.40
+    max_requests_per_minute: int = 28
+    max_retries: int = 5
+    timeout_seconds: float = 30.0
+
+
+@dataclass
 class SignalConfig:
     # Malla espacial uniforme: todas las senales se remuestrean cada 10 m.
     grid_step_meters: float = 10.0
@@ -89,6 +104,11 @@ class SignalConfig:
     lookahead_distances_meters: tuple[int, ...] = (50, 100, 200)
     # Curvatura 1/R: umbral 0.005 equivale a radios menores de 200 m.
     corner_curvature_threshold: float = 0.005
+    # Proyeccion (X, Y) -> centerline: solo se aceptan vecinos dentro de +-200 m
+    # del progreso SampleInLap (evita saltar al tramo opuesto en horquillas o
+    # cruces) y a menos de 30 m de la muestra (si no, vecino global mas cercano).
+    centerline_projection_window_meters: float = 200.0
+    centerline_projection_max_distance_meters: float = 30.0
 
     @property
     def horizon_steps(self) -> int:
@@ -125,6 +145,11 @@ class DataQualityConfig:
     max_valid_throttle: float = 100.0
     max_raw_time_gap_seconds: float = 0.6
     max_kinematic_error_meters: float = 5.0
+    # Limites fisicos de aceleracion longitudinal en F1: por encima de ~2.55 G
+    # (traccion) o por debajo de ~-7.1 G (frenada) la muestra es un pico corrupto
+    # del feed (p. ej. 176 -> 311 -> 155 km/h en un paquete de OpenF1).
+    max_valid_acceleration_mps2: float = 25.0
+    min_valid_acceleration_mps2: float = -70.0
     filter_train_on_clean_quality: bool = True
     filter_test_on_clean_quality: bool = True
 
@@ -204,6 +229,7 @@ class ExplainabilityConfig:
 paths = PathConfig()
 pipeline = PipelineConfig()
 extract = ExtractConfig()
+openf1 = OpenF1Config()
 signal = SignalConfig()
 quality = DataQualityConfig()
 train = TrainConfig()

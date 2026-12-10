@@ -71,7 +71,7 @@ def construir_datos_finales_vuelta(
 
 def construir_dataset_final() -> Path | None:
     """Construye el dataset final y lo guarda por bloques en parquet."""
-    parallel_workers = max(0, config.pipeline.parallel_workers)
+    parallel_workers = config.pipeline.parallel_workers
     use_parallel = parallel_workers > 1
     phase_mode = "PARALLEL" if use_parallel else "SEQUENTIAL"
 

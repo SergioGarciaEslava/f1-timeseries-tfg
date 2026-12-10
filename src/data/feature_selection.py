@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
+import copy
+from functools import partial
 import json
+import math
+import multiprocessing
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
-import tsfel
 from sklearn.feature_selection import mutual_info_regression
 
 from src.config import config
 from src.data._summary import escribir_resumen
-from src.data.features import extraer_variables_tsfel_por_vuelta
+from src.data.features import (
+    _obtener_config_tsfel_estadistica,
+    extraer_variables_tsfel_por_vuelta,
+)
 from src.data.quality import COLUMNAS_CALIDAD_DATOS
 from src.data.splitting import (
     SPLIT_ASSIGNMENT_FILE,
@@ -60,6 +67,67 @@ def seleccionar_laps_muestra(lap_ids: pd.Series, max_laps: int) -> pd.Series:
     return unique_laps.sample(max_laps, random_state=config.train.random_state)
 
 
+MIN_LAPS_FOR_PARALLEL = 24
+MAX_LAP_ERROR_RATIO = 0.10
+
+VueltaSeleccion = tuple[
+    pd.DataFrame | None, pd.Series | None, pd.DataFrame | None, str | None
+]
+
+
+def _extraer_vuelta_seleccion(
+    lap_item: tuple[str, pd.DataFrame],
+    present_existing_columns: list[str],
+    target_column: str,
+    tsfel_cfg: dict,
+    extraction_params: dict,
+) -> VueltaSeleccion:
+    """Extrae TSFEL de una vuelta y devuelve `(features, target, existentes, error)`.
+
+    `extraction_params` (ventana, paso, frecuencia y senales) se calcula en el
+    proceso padre para no depender del `config` reimportado en workers `spawn`.
+    """
+    lap_uid, lap_data = lap_item
+    lap_sorted = lap_data.sort_values("SampleInLap").reset_index(drop=True)
+    try:
+        tsfel_data = extraer_variables_tsfel_por_vuelta(
+            lap_sorted,
+            selected_features=None,
+            feature_config=tsfel_cfg,
+            **extraction_params,
+        )
+    except Exception as error:
+        return (
+            None,
+            None,
+            None,
+            f"  Lap {lap_uid} skipped in phase 3 (TSFEL error: {error})",
+        )
+
+    if tsfel_data.empty:
+        return None, None, None, None
+
+    aligned_rows = lap_sorted.iloc[tsfel_data.index]
+    valid_mask = aligned_rows[target_column].notna().to_numpy()
+    # Filtramos filas sucias despues de extraer ventanas TSFEL para no
+    # unir artificialmente muestras separadas por un apagon del feed.
+    if "quality_is_clean" in aligned_rows.columns:
+        valid_mask &= (aligned_rows["quality_is_clean"] == 1).to_numpy()
+    if not valid_mask.any():
+        return None, None, None, None
+
+    aligned_rows = aligned_rows.iloc[valid_mask].reset_index(drop=True)
+    existing = (
+        aligned_rows[present_existing_columns] if present_existing_columns else None
+    )
+    return (
+        tsfel_data.iloc[valid_mask].reset_index(drop=True),
+        aligned_rows[target_column],
+        existing,
+        None,
+    )
+
+
 def construir_matriz_tsfel_con_contexto(
     sample_data: pd.DataFrame,
     existing_feature_columns: list[str] | None = None,
@@ -73,58 +141,94 @@ def construir_matriz_tsfel_con_contexto(
     Devuelve:
         `(features_tsfel, target, existing_features)`.
     """
-    tsfel_cfg = tsfel.get_features_by_domain("statistical")
-
-    feature_chunks: list[pd.DataFrame] = []
-    target_chunks: list[pd.Series] = []
-    existing_chunks: list[pd.DataFrame] = []
+    tsfel_cfg = copy.deepcopy(_obtener_config_tsfel_estadistica())
+    target_column = config.train.target_column
+    input_columns = [
+        column for column in config.tsfel.input_columns if column in sample_data
+    ]
+    extraction_params = {
+        "window_size": max(
+            2,
+            int(round(config.tsfel.window_meters / config.signal.grid_step_meters)),
+        ),
+        "step_size": int(config.tsfel.step),
+        "spatial_frequency": 1.0 / config.signal.grid_step_meters,
+        "input_columns": input_columns,
+    }
     present_existing_columns = [
         column
         for column in (existing_feature_columns or [])
         if column in sample_data.columns
     ]
+    needed_columns = list(
+        dict.fromkeys(
+            [
+                "LapUID",
+                "SampleInLap",
+                *input_columns,
+                target_column,
+                "quality_is_clean",
+                *present_existing_columns,
+            ]
+        )
+    )
+    sample_data = sample_data[[c for c in needed_columns if c in sample_data]]
 
-    total_laps = sample_data["LapUID"].nunique()
-    for idx, (lap_uid, lap_data) in enumerate(
-        sample_data.groupby("LapUID", sort=False), start=1
-    ):
-        lap_data = lap_data.sort_values("SampleInLap").reset_index(drop=True)
+    grouped_laps = [
+        (str(lap_uid), lap_data)
+        for lap_uid, lap_data in sample_data.groupby("LapUID", sort=False)
+    ]
+    total_laps = len(grouped_laps)
+    if total_laps == 0:
+        return pd.DataFrame(), pd.Series(dtype=float), pd.DataFrame()
 
-        try:
-            tsfel_data = extraer_variables_tsfel_por_vuelta(
-                lap_data,
-                selected_features=None,
-                feature_config=tsfel_cfg,
-            )
-        except Exception as error:
-            print(f"  Lap {lap_uid} skipped in phase 3 (TSFEL error: {error})")
-            continue
+    extract_lap = partial(
+        _extraer_vuelta_seleccion,
+        present_existing_columns=present_existing_columns,
+        target_column=target_column,
+        tsfel_cfg=tsfel_cfg,
+        extraction_params=extraction_params,
+    )
+    parallel_workers = config.pipeline.parallel_workers
+    use_parallel = parallel_workers > 1 and total_laps >= MIN_LAPS_FOR_PARALLEL
 
-        if tsfel_data.empty:
-            continue
+    feature_chunks: list[pd.DataFrame] = []
+    target_chunks: list[pd.Series] = []
+    existing_chunks: list[pd.DataFrame] = []
+    errors: list[str] = []
+    progress_every = max(1, total_laps // 10)
 
-        aligned_rows = lap_data.iloc[tsfel_data.index]
-        y = aligned_rows[config.train.target_column]
-        valid_mask = y.notna().to_numpy()
-        # Filtramos filas sucias despues de extraer ventanas TSFEL para no
-        # unir artificialmente muestras separadas por un apagon del feed.
-        if "quality_is_clean" in aligned_rows.columns:
-            valid_mask &= (aligned_rows["quality_is_clean"] == 1).to_numpy()
+    def recoger(results) -> None:
+        # map conserva el orden de entrada: mutual_info_regression(random_state)
+        # recibe la misma matriz en secuencial y en paralelo.
+        for processed, (features, target, existing, error) in enumerate(results, 1):
+            if error is not None:
+                print(error)
+                errors.append(error)
+            if features is not None:
+                feature_chunks.append(features)
+                target_chunks.append(target)
+                if existing is not None:
+                    existing_chunks.append(existing)
+            if processed % progress_every == 0 or processed == total_laps:
+                print(f"  TSFEL laps processed: {processed}/{total_laps}")
 
-        tsfel_data = tsfel_data.iloc[valid_mask].reset_index(drop=True)
-        y = y.iloc[valid_mask].reset_index(drop=True)
-        aligned_rows = aligned_rows.iloc[valid_mask].reset_index(drop=True)
+    if use_parallel:
+        chunksize = math.ceil(total_laps / (parallel_workers * 2))
+        with ProcessPoolExecutor(
+            max_workers=parallel_workers,
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as executor:
+            recoger(executor.map(extract_lap, grouped_laps, chunksize=chunksize))
+    else:
+        recoger(map(extract_lap, grouped_laps))
 
-        if tsfel_data.empty:
-            continue
-
-        feature_chunks.append(tsfel_data)
-        target_chunks.append(y)
-        if present_existing_columns:
-            existing_chunks.append(aligned_rows[present_existing_columns])
-
-        if idx % 20 == 0 or idx == total_laps:
-            print(f"  TSFEL laps processed: {idx}/{total_laps}")
+    if len(errors) > MAX_LAP_ERROR_RATIO * total_laps:
+        raise RuntimeError(
+            f"TSFEL fallo en {len(errors)}/{total_laps} vueltas "
+            f"(> {MAX_LAP_ERROR_RATIO:.0%}); probable error sistematico. "
+            f"Primer error: {errors[0].strip()}"
+        )
 
     if not feature_chunks:
         return pd.DataFrame(), pd.Series(dtype=float), pd.DataFrame()

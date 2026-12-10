@@ -6,11 +6,18 @@ agrupar todas las features bajo un unico modulo.
 
 from __future__ import annotations
 
+import ast
+from collections.abc import Callable
+from functools import lru_cache
+import inspect
 import warnings
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 import pandas as pd
+import scipy.stats as scipy_stats
 import tsfel
+from tsfel.feature_extraction.calc_features import load_combined_feature_modules
 
 from src.config import config
 
@@ -170,18 +177,20 @@ def anadir_variables_ventana_movil(
     return data_with_rolling
 
 
-def obtener_columnas_entrada_tsfel(lap_data: pd.DataFrame) -> list[str]:
+def obtener_columnas_entrada_tsfel(
+    lap_data: pd.DataFrame, input_columns: list[str] | None = None
+) -> list[str]:
     """Devuelve las columnas de entrada TSFEL que existen en la vuelta.
 
     Recibe:
         lap_data: DataFrame con las muestras de una vuelta.
+        input_columns: Candidatas; por defecto `config.tsfel.input_columns`.
 
     Devuelve:
         Una lista de cadenas con el resultado.
     """
-    return [
-        column for column in config.tsfel.input_columns if column in lap_data.columns
-    ]
+    candidates = config.tsfel.input_columns if input_columns is None else input_columns
+    return [column for column in candidates if column in lap_data.columns]
 
 
 def preparar_tabla_entrada_tsfel(
@@ -224,114 +233,342 @@ def filtrar_columnas_tsfel_seleccionadas(
     return tsfel_data[selected_columns]
 
 
-def _filtrar_configuracion_tsfel_a_variables_seleccionadas(
-    config_by_domain: dict,
-    selected_features: list[str] | None,
-) -> dict:
-    """Filtra la configuracion TSFEL para calcular solo las variables seleccionadas.
+@lru_cache(maxsize=1)
+def _obtener_config_tsfel_estadistica() -> dict:
+    """Devuelve y cachea la configuracion estandar del dominio statistical."""
+    return tsfel.get_features_by_domain("statistical")
 
-    Recibe:
-        config_by_domain: Configuracion de TSFEL agrupada por dominios.
-        selected_features: Lista opcional de variables TSFEL ya seleccionadas.
 
-    Devuelve:
-        Un diccionario con los datos generados.
+@lru_cache(maxsize=1)
+def _obtener_funciones_tsfel() -> dict:
+    """Carga una sola vez el registro de funciones de TSFEL."""
+    return load_combined_feature_modules(None)
+
+
+def _normalizar_parametros_tsfel(raw_params, spatial_frequency: float) -> dict:
+    """Copia y resuelve los parametros de una feature TSFEL sin mutar el config."""
+    if not raw_params or not isinstance(raw_params, dict):
+        return {}
+    params = dict(raw_params)
+    if "fs" in params:
+        params["fs"] = spatial_frequency
+    return params
+
+
+def _parsear_percentiles(raw_percentile) -> list[float]:
+    """Convierte el parametro percentile de TSFEL (str, numero o lista) a lista de floats."""
+    parsed = (
+        ast.literal_eval(raw_percentile)
+        if isinstance(raw_percentile, str)
+        else raw_percentile
+    )
+    if isinstance(parsed, (int, float)):
+        return [float(parsed)]
+    return [float(value) for value in parsed]
+
+
+@lru_cache(maxsize=None)
+def _firma_funcion_tsfel(func_name: str) -> inspect.Signature:
+    """Firma de la funcion TSFEL (cacheada por nombre)."""
+    return inspect.signature(_obtener_funciones_tsfel()[func_name])
+
+
+def _resolver_parametros_tsfel(func_name: str, params: dict) -> dict:
+    """Valida `params` contra la firma de TSFEL y devuelve los argumentos con defaults.
+
+    Lanza `TypeError` igual que TSFEL si sobra o falta un parametro (p. ej.
+    `average_power` sin `fs`).
     """
-    if selected_features is None:
-        return config_by_domain
+    bound = _firma_funcion_tsfel(func_name).bind(None, **params)
+    bound.apply_defaults()
+    arguments = dict(bound.arguments)
+    arguments.pop(next(iter(arguments)))  # la senal
+    return arguments
 
-    statistical_config = config_by_domain.get("statistical")
-    if not statistical_config:
-        return config_by_domain
 
-    required_feature_names: set[str] = set()
-
-    for column_name in selected_features:
-        if "_" not in column_name:
+def _agrupar_features_tsfel_por_senal(
+    config_by_domain: dict,
+    input_columns: list[str],
+    selected_features: list[str] | None,
+) -> dict[str, list[tuple[str, dict]]]:
+    """Determina exactamente que features TSFEL calcular para cada senal."""
+    active_features: list[tuple[str, dict]] = []
+    for domain_config in config_by_domain.values():
+        if not isinstance(domain_config, dict):
             continue
+        for feature_name, feature_meta in domain_config.items():
+            if isinstance(feature_meta, dict) and feature_meta.get("use") == "yes":
+                active_features.append((feature_name, feature_meta))
 
-        feature_suffix = column_name.split("_", 1)[1]
-        for feature_name in statistical_config:
-            if feature_suffix == feature_name or feature_suffix.startswith(
-                f"{feature_name}_"
-            ):
-                required_feature_names.add(feature_name)
-                break
+    if selected_features is None:
+        return {signal: list(active_features) for signal in input_columns}
 
-    if not required_feature_names:
-        return config_by_domain
+    if not selected_features:
+        return {}
+
+    meta_by_name = dict(active_features)
+    # Ordenamos senales por longitud descendente para soportar nombres con "_".
+    ordered_signals = sorted(input_columns, key=len, reverse=True)
+    ordered_feature_names = sorted(meta_by_name.keys(), key=len, reverse=True)
+
+    required_by_signal: dict[str, list[str]] = {}
+    unknown_features: list[str] = []
+    for column_name in selected_features:
+        matched_signal = next(
+            (
+                signal
+                for signal in ordered_signals
+                if column_name.startswith(f"{signal}_")
+            ),
+            None,
+        )
+        suffix = column_name[len(matched_signal) + 1 :] if matched_signal else ""
+        matched_feature = next(
+            (
+                feature_name
+                for feature_name in ordered_feature_names
+                if suffix == feature_name or suffix.startswith(f"{feature_name}_")
+            ),
+            None,
+        )
+        if matched_signal is None or matched_feature is None:
+            unknown_features.append(column_name)
+            continue
+        signal_list = required_by_signal.setdefault(matched_signal, [])
+        if matched_feature not in signal_list:
+            signal_list.append(matched_feature)
+
+    if unknown_features:
+        raise ValueError(
+            "Features TSFEL seleccionadas no reconocidas en la configuracion de TSFEL "
+            f"o sin senal de entrada {input_columns}: {unknown_features}"
+        )
 
     return {
-        "statistical": {
-            feature_name: feature_settings
-            for feature_name, feature_settings in statistical_config.items()
-            if feature_name in required_feature_names
-        }
+        signal: [(fname, meta_by_name[fname]) for fname in fnames]
+        for signal, fnames in required_by_signal.items()
     }
+
+
+def _ecdf_vectorizada(windows: np.ndarray, args: dict, _cache: dict) -> list:
+    """ECDF de TSFEL: solo depende del tamano de ventana, no de los valores."""
+    n_windows, window_size = windows.shape
+    y_ecdf = np.arange(1, window_size + 1, dtype=float) / window_size
+    n_out = min(window_size, int(args["d"]))
+    return [np.full(n_windows, y_ecdf[idx], dtype=float) for idx in range(n_out)]
+
+
+def _ecdf_percentil_vectorizada(
+    windows: np.ndarray, args: dict, cache: dict, count: bool
+) -> np.ndarray | list | None:
+    """ECDF Percentile / Percentile Count de TSFEL sobre todas las ventanas."""
+    if args["percentile"] is None:
+        return None  # TSFEL resuelve su propio default: camino generico
+    percentiles = _parsear_percentiles(args["percentile"])
+    window_size = windows.shape[1]
+    y_ecdf = np.arange(1, window_size + 1, dtype=float) / window_size
+    masks = [y_ecdf <= percentile for percentile in percentiles]
+    if any(not mask.any() for mask in masks):
+        return None
+    if "is_const" not in cache:
+        cache["is_const"] = np.sum(np.diff(windows, axis=1), axis=1) == 0
+    is_const = cache["is_const"]
+
+    if count:
+        values = [
+            np.where(is_const, windows[:, 0], float(np.count_nonzero(mask)))
+            for mask in masks
+        ]
+    else:
+        if "sorted" not in cache:
+            cache["sorted"] = np.sort(windows, axis=1)
+        x_sorted = cache["sorted"]
+        values = [
+            np.where(is_const, windows[:, 0], x_sorted[:, mask].max(axis=1))
+            for mask in masks
+        ]
+    return values[0] if len(values) == 1 else values
+
+
+def _rango_intercuartilico(windows: np.ndarray) -> np.ndarray:
+    q75, q25 = np.percentile(windows, [75, 25], axis=1)
+    return q75 - q25
+
+
+def _desviacion_absoluta_media(windows: np.ndarray) -> np.ndarray:
+    return np.mean(np.abs(windows - np.mean(windows, axis=1, keepdims=True)), axis=1)
+
+
+# Equivalentes vectorizados (todas las ventanas a la vez) de funciones TSFEL.
+# Firma: (ventanas, argumentos resueltos, cache por senal) -> vector, lista de
+# vectores (salida tupla, columnas `_0.._n`) o None (usar camino generico).
+# entropy e hist_mode no tienen version vectorizada: van al camino generico.
+_VectorizadaTsfel = Callable[[np.ndarray, dict, dict], "np.ndarray | list | None"]
+_VECTORIZADAS: dict[str, _VectorizadaTsfel] = {
+    "abs_energy": lambda w, _a, _c: np.sum(np.abs(w) ** 2, axis=1),
+    "average_power": lambda w, a, _c: np.sum(w**2, axis=1)
+    / ((w.shape[1] - 1) / float(a["fs"])),
+    "ecdf": _ecdf_vectorizada,
+    "ecdf_percentile": lambda w, a, c: _ecdf_percentil_vectorizada(w, a, c, False),
+    "ecdf_percentile_count": lambda w, a, c: _ecdf_percentil_vectorizada(w, a, c, True),
+    "interq_range": lambda w, _a, _c: _rango_intercuartilico(w),
+    "kurtosis": lambda w, _a, _c: scipy_stats.kurtosis(w, axis=1),
+    "calc_max": lambda w, _a, _c: np.max(w, axis=1),
+    "calc_mean": lambda w, _a, _c: np.mean(w, axis=1),
+    "mean_abs_deviation": lambda w, _a, _c: _desviacion_absoluta_media(w),
+    "calc_median": lambda w, _a, _c: np.median(w, axis=1),
+    "median_abs_deviation": lambda w, _a, _c: scipy_stats.median_abs_deviation(
+        w, axis=1, scale=1
+    ),
+    "calc_min": lambda w, _a, _c: np.min(w, axis=1),
+    "pk_pk_distance": lambda w, _a, _c: np.abs(np.max(w, axis=1) - np.min(w, axis=1)),
+    "rms": lambda w, _a, _c: np.sqrt(np.sum(w**2, axis=1) / w.shape[1]),
+    "skewness": lambda w, _a, _c: scipy_stats.skew(w, axis=1),
+    "calc_std": lambda w, _a, _c: np.std(w, axis=1),
+    "calc_var": lambda w, _a, _c: np.var(w, axis=1),
+}
+
+
+def _evaluar_feature_tsfel_vectorizada(
+    column_prefix: str,
+    func_name: str,
+    windows: np.ndarray,
+    arguments: dict,
+    cache: dict[str, np.ndarray],
+) -> dict[str, np.ndarray] | None:
+    """Evalua una feature TSFEL sobre todas las ventanas a la vez.
+
+    Devuelve `{columna: vector}` o `None` si no hay version vectorizada (en cuyo
+    caso se usa el camino generico).
+    """
+    vectorized = _VECTORIZADAS.get(func_name)
+    if vectorized is None:
+        return None
+    result = vectorized(windows, arguments, cache)
+    if result is None:
+        return None
+    if isinstance(result, list):
+        return {f"{column_prefix}_{idx}": values for idx, values in enumerate(result)}
+    return {column_prefix: result}
+
+
+def _evaluar_feature_tsfel_generica(
+    column_prefix: str,
+    func_name: str,
+    windows: np.ndarray,
+    arguments: dict,
+) -> dict[str, np.ndarray]:
+    """Fallback directo sobre el registro de funciones de TSFEL sin exec/Pool."""
+    feature_func = _obtener_funciones_tsfel()[func_name]
+    raw_results = [feature_func(row, **arguments) for row in windows]
+    first = raw_results[0]
+    col = column_prefix
+
+    if isinstance(first, tuple):
+        width = len(first)
+        matrix = np.empty((len(raw_results), width), dtype=float)
+        for idx, res in enumerate(raw_results):
+            matrix[idx] = np.zeros(width) if np.isnan(res[0]) else res
+        return {f"{col}_{j}": matrix[:, j] for j in range(width)}
+
+    # Algunas features (no estadisticas) devuelven {"names", "values"}. TSFEL
+    # 0.2.0 nombra esas columnas con `names` y rellena con 0 las ventanas cuyo
+    # primer valor es NaN; replicamos ese comportamiento.
+    if isinstance(first, dict):
+        names = list(first["names"])
+        width = len(names)
+        matrix = np.empty((len(raw_results), width), dtype=float)
+        for idx, res in enumerate(raw_results):
+            vals = res["values"]
+            matrix[idx] = np.zeros(width) if np.isnan(vals[0]) else vals
+        return {f"{col}_{name}": matrix[:, j] for j, name in enumerate(names)}
+
+    return {col: np.asarray(raw_results, dtype=float)}
 
 
 def extraer_variables_tsfel_por_vuelta(
     lap_data: pd.DataFrame,
     selected_features: list[str] | None = None,
     feature_config: dict | None = None,
+    window_size: int | None = None,
+    step_size: int | None = None,
+    spatial_frequency: float | None = None,
+    input_columns: list[str] | None = None,
 ) -> pd.DataFrame:
     """Extrae variables TSFEL de una vuelta y las alinea con sus filas originales.
+
+    Usa ventanas deslizantes NumPy y evaluacion vectorizada/directa sobre las
+    funciones matematicas exactas de TSFEL, evitando el overhead por ventana de
+    `tsfel.time_series_features_extractor` (`spawn` + `exec` + `pd.concat` O(W^2)).
 
     Recibe:
         lap_data: DataFrame con las muestras de una vuelta.
         selected_features: Lista opcional de variables TSFEL ya seleccionadas.
         feature_config: Configuracion de TSFEL que define que estadisticos calcular.
+        window_size, step_size, spatial_frequency, input_columns: Parametros de
+            ventana y senales; por defecto se leen de `config`. Pasarlos de forma
+            explicita evita depender del `config` reimportado en workers `spawn`.
 
     Devuelve:
         Un `DataFrame` con el resultado de la operacion.
     """
-    window_size = max(
-        2,
-        int(round(config.tsfel.window_meters / config.signal.grid_step_meters)),
-    )
-    step_size = int(config.tsfel.step)
-    spatial_frequency = 1.0 / config.signal.grid_step_meters
+    if window_size is None:
+        window_size = max(
+            2,
+            int(round(config.tsfel.window_meters / config.signal.grid_step_meters)),
+        )
+    step_size = int(config.tsfel.step if step_size is None else step_size)
+    if spatial_frequency is None:
+        spatial_frequency = 1.0 / config.signal.grid_step_meters
+    input_columns = obtener_columnas_entrada_tsfel(lap_data, input_columns)
+    empty_result = pd.DataFrame(index=lap_data.index)
 
-    if len(lap_data) < window_size:
-        return pd.DataFrame(index=lap_data.index)
-
-    input_columns = obtener_columnas_entrada_tsfel(lap_data)
-    if not input_columns:
-        return pd.DataFrame(index=lap_data.index)
+    n_windows = (len(lap_data) - window_size) // step_size + 1
+    if n_windows <= 0 or not input_columns:
+        return empty_result
 
     tsfel_input = preparar_tabla_entrada_tsfel(lap_data, input_columns)
-    tsfel_config = feature_config or tsfel.get_features_by_domain("statistical")
-    filtered_tsfel_config = _filtrar_configuracion_tsfel_a_variables_seleccionadas(
-        tsfel_config, selected_features
+    tsfel_config = (
+        feature_config
+        if feature_config is not None
+        else _obtener_config_tsfel_estadistica()
     )
-    overlap = 1 - (step_size / window_size)
+    features_by_signal = _agrupar_features_tsfel_por_senal(
+        tsfel_config, input_columns, selected_features
+    )
+    if not features_by_signal:
+        return empty_result
 
+    aligned_index = lap_data.index[
+        window_size - 1 : window_size - 1 + step_size * n_windows : step_size
+    ]
+    extracted: dict[str, np.ndarray] = {}
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore",
             message="Precision loss occurred in moment calculation due to catastrophic cancellation.*",
             category=RuntimeWarning,
         )
-        tsfel_data = tsfel.time_series_features_extractor(
-            filtered_tsfel_config,
-            tsfel_input,
-            fs=spatial_frequency,
-            window_size=window_size,
-            step=step_size,
-            overlap=overlap,
-            n_jobs=1,
-            verbose=0,
-        )
+        for signal_name, signal_features in features_by_signal.items():
+            signal_values = tsfel_input[signal_name].to_numpy(dtype=float)
+            windows = sliding_window_view(signal_values, window_size)[::step_size]
+            signal_cache: dict[str, np.ndarray] = {}
+            for feature_name, feature_meta in signal_features:
+                func_name = str(feature_meta["function"]).removeprefix("tsfel.")
+                params = _normalizar_parametros_tsfel(
+                    feature_meta.get("parameters"), spatial_frequency
+                )
+                arguments = _resolver_parametros_tsfel(func_name, params)
+                column_prefix = f"{signal_name}_{feature_name}"
+                cols = _evaluar_feature_tsfel_vectorizada(
+                    column_prefix, func_name, windows, arguments, signal_cache
+                )
+                if cols is None:
+                    cols = _evaluar_feature_tsfel_generica(
+                        column_prefix, func_name, windows, arguments
+                    )
+                extracted.update(cols)
 
-    if tsfel_data.empty:
-        return pd.DataFrame(index=lap_data.index)
-
-    aligned_index = lap_data.index[
-        window_size - 1 : window_size - 1 + step_size * len(tsfel_data) : step_size
-    ]
-    assert len(aligned_index) == len(tsfel_data), (
-        "Alineamiento TSFEL truncado: revisar window_size/step_size "
-        f"(esperado {len(tsfel_data)}, obtenido {len(aligned_index)})."
-    )
-    tsfel_data.index = aligned_index
+    tsfel_data = pd.DataFrame(extracted, index=aligned_index)
+    tsfel_data = tsfel_data.reindex(sorted(tsfel_data.columns), axis=1)
     return filtrar_columnas_tsfel_seleccionadas(tsfel_data, selected_features)

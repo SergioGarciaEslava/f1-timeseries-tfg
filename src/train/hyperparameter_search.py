@@ -49,6 +49,27 @@ def espacio_busqueda(trial, model_name: str) -> dict:
     raise ValueError(f"Modelo no soportado en Optuna: {model_name}")
 
 
+def _preparar_folds_escalados(
+    data: pd.DataFrame,
+    folds: list[tuple[np.ndarray, np.ndarray]],
+) -> list[tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]]:
+    """Prepara y escala cada fold una sola vez para todos los modelos y trials.
+
+    El escalado conserva nombres de columna (`set_output="pandas"`), con lo que
+    LightGBM/XGBoost no avisan de `X does not have valid feature names`.
+    """
+    prepared: list[tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]] = []
+    for tr_idx, vl_idx in folds:
+        x_tr_df, x_vl_df, y_tr, y_vl, _ = preparar_variables(
+            data.iloc[tr_idx].copy(), data.iloc[vl_idx].copy()
+        )
+        scaler = StandardScaler(copy=False).set_output(transform="pandas")
+        prepared.append(
+            (scaler.fit_transform(x_tr_df), scaler.transform(x_vl_df), y_tr, y_vl)
+        )
+    return prepared
+
+
 def ejecutar_optuna(
     data: pd.DataFrame,
     folds: list[tuple[np.ndarray, np.ndarray]],
@@ -60,6 +81,7 @@ def ejecutar_optuna(
     _optuna.logging.set_verbosity(_optuna.logging.WARNING)
     best_params: dict[str, dict] = {}
     all_trials: list[pd.DataFrame] = []
+    prepared_folds = _preparar_folds_escalados(data, folds)
 
     for model_name in config.optuna.models:
         print(f"\nOptimizando: {model_name} ({config.optuna.n_trials} trials)...")
@@ -68,14 +90,8 @@ def ejecutar_optuna(
             params = espacio_busqueda(trial, name)
             rmses: list[float] = []
 
-            for tr_idx, vl_idx in folds:
-                x_tr_df, x_vl_df, y_tr, y_vl, _ = preparar_variables(
-                    data.iloc[tr_idx].copy(), data.iloc[vl_idx].copy()
-                )
-                scaler = StandardScaler(copy=False)
-                x_tr = scaler.fit_transform(x_tr_df)
-                x_vl = scaler.transform(x_vl_df)
-                model = construir_modelo_por_nombre(name, params, len(tr_idx))
+            for x_tr, x_vl, y_tr, y_vl in prepared_folds:
+                model = construir_modelo_por_nombre(name, params, len(x_tr))
                 model.fit(x_tr, y_tr)
                 rmses.append(calcular_metricas(y_vl, model.predict(x_vl))["RMSE"])
 

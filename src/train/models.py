@@ -77,7 +77,7 @@ def construir_modelo_por_nombre(
             subsample=p.get("subsample", 0.8),
             random_state=config.train.random_state,
             objective="reg:squarederror",
-            n_jobs=1,
+            n_jobs=config.pipeline.parallel_workers,
         )
     if name == "LightGBM":
         return LGBMRegressor(
@@ -86,7 +86,7 @@ def construir_modelo_por_nombre(
             num_leaves=p.get("num_leaves", 31),
             min_child_samples=p.get("min_child_samples", 20),
             random_state=config.train.random_state,
-            n_jobs=1,
+            n_jobs=config.pipeline.parallel_workers,
             verbose=-1,
         )
     raise ValueError(f"Modelo desconocido: {name}")

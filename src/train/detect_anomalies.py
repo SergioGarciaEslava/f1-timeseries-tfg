@@ -21,13 +21,11 @@ from src.train.artifact_paths import (
     FINAL_DATASET_FILE,
     GP_SUMMARY_FILE,
     LAP_SUMMARY_FILE,
-    SUMMARY_FILE,
-    THRESHOLDS_FILE,
+    THRESHOLDS_FILE as THRESHOLDS_FILE,
     TOP_SAMPLES_FILE,
 )
 from src.train.models import predecir_features_modelo
 from src.train.preprocessing import normalizar_tabla, reconstruir_matriz_features
-from src.utils import asegurar_directorios
 
 ANOMALY_SCORE_BATCH_ROWS = config.anomaly.score_batch_rows
 ANOMALY_SCORE_WRITE_ROWS = config.anomaly.score_write_rows

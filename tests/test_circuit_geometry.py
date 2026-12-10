@@ -2,10 +2,12 @@ import numpy as np
 import pandas as pd
 
 from src.config import config
+from src.data.build_base_dataset import construir_datos_base_vuelta
 from src.data.circuit_geometry import (
     _ventana_savgol,
     calcular_curvatura_y_lookahead,
     construir_linea_central_circuito,
+    proyectar_geometria_a_vuelta,
 )
 
 
@@ -175,3 +177,130 @@ def test_savgol_adapta_ventana_en_vuelta_corta_y_ventana_par_sin_nan():
 
     assert len(centerline) == n_points
     assert not centerline[["X_ref_m", "Y_ref_m"]].isna().any().any()
+
+
+def _geometria_lobulada(n_points: int = 200) -> pd.DataFrame:
+    """Circuito cerrado con curvatura variable (radio 300 m +- lobulos de 60 m)."""
+    theta = 2 * np.pi * np.arange(n_points) / n_points
+    radius = 300.0 + 60.0 * np.cos(3 * theta)
+    centerline = _centerline_desde_xy(
+        radius * np.cos(theta), radius * np.sin(theta), gp="Lobulos"
+    )
+    return calcular_curvatura_y_lookahead(centerline, grid_step_meters=10.0)
+
+
+def test_proyeccion_xy_corrige_deriva_de_sample_in_lap():
+    geometry = _geometria_lobulada()
+    n_points = len(geometry)
+    scale = config.signal.position_scale_to_meters
+    rng = np.random.default_rng(3)
+    true_index = np.arange(n_points)
+    drift_steps = 5  # +50 m de deriva acumulada en Distance/SampleInLap
+    lap = pd.DataFrame(
+        {
+            "GP": "Lobulos",
+            "SampleInLap": (true_index + drift_steps) % n_points,
+            "X": (geometry["X_ref_m"] + rng.normal(0, 1.0, n_points)) / scale,
+            "Y": (geometry["Y_ref_m"] + rng.normal(0, 1.0, n_points)) / scale,
+        }
+    )
+
+    projected = proyectar_geometria_a_vuelta(lap, geometry)
+
+    for column in ("Curvature", "Curvature_ahead_50m", "DistanceToNextCorner"):
+        np.testing.assert_allclose(
+            projected[column].to_numpy(), geometry[column].to_numpy()
+        )
+    # El merge por SampleInLap habria asignado la curvatura desplazada 50 m.
+    drifted = geometry["Curvature_ahead_50m"].to_numpy()[lap["SampleInLap"]]
+    assert not np.allclose(projected["Curvature_ahead_50m"].to_numpy(), drifted)
+    assert "X_ref_m" not in projected.columns
+    assert "Y_ref_m" not in projected.columns
+    assert projected.index.equals(lap.index)
+
+
+def test_proyeccion_en_horquilla_no_salta_al_tramo_opuesto():
+    # Rectas paralelas separadas 12 m (horquilla de radio 6 m).
+    centerline, _ = _stadium_centerline(
+        radius=6.0, straight_length=300.0, start_offset=0.0, step=10.0
+    )
+    # Marcador: cada punto de la centerline devuelve su propio SampleInLap.
+    geometry = centerline.assign(Marker=centerline["SampleInLap"].astype(float))
+    scale = config.signal.position_scale_to_meters
+    lap = centerline.rename(columns={"X_ref_m": "X", "Y_ref_m": "Y"}).copy()
+    lap[["X", "Y"]] = lap[["X", "Y"]] / scale
+    # Muestra en la recta inferior desplazada 7 m hacia la superior: el tramo
+    # opuesto queda a 5 m en (X, Y) pero a media vuelta en progreso.
+    on_bottom = centerline["Y_ref_m"].to_numpy() < 0
+    distance_to_middle = np.where(
+        on_bottom, np.abs(centerline["X_ref_m"].to_numpy()), np.inf
+    )
+    bottom_index = int(np.argmin(distance_to_middle))
+    lap.loc[bottom_index, "Y"] += 7.0 / scale
+
+    projected = proyectar_geometria_a_vuelta(lap, geometry)
+
+    assert projected["Marker"].iloc[bottom_index] == bottom_index
+    np.testing.assert_array_equal(
+        projected["Marker"].to_numpy(), centerline["SampleInLap"].to_numpy()
+    )
+
+
+def test_proyeccion_cae_a_sample_in_lap_sin_coordenadas_y_reutiliza_cache():
+    geometry = _geometria_lobulada(n_points=60)
+    lap_sin_xy = pd.DataFrame({"GP": "Lobulos", "SampleInLap": [0, 7, 59, 99]})
+
+    fallback = proyectar_geometria_a_vuelta(lap_sin_xy, geometry)
+
+    np.testing.assert_allclose(
+        fallback["Curvature"].to_numpy()[:3],
+        geometry["Curvature"].to_numpy()[[0, 7, 59]],
+    )
+    # SampleInLap fuera de la centerline: geometria neutra (0.0), como el merge.
+    assert fallback["Curvature"].iloc[3] == 0.0
+
+    cache: dict = {}
+    scale = config.signal.position_scale_to_meters
+    lap = pd.DataFrame(
+        {
+            "GP": "Lobulos",
+            "SampleInLap": geometry["SampleInLap"],
+            "X": geometry["X_ref_m"] / scale,
+            "Y": geometry["Y_ref_m"] / scale,
+        }
+    )
+    proyectar_geometria_a_vuelta(lap, geometry, kdtree_cache=cache)
+    tree = cache["Lobulos"][0]
+    proyectar_geometria_a_vuelta(lap, geometry, kdtree_cache=cache)
+    assert cache["Lobulos"][0] is tree
+
+
+def test_construir_datos_base_vuelta_no_persiste_coordenadas_de_referencia():
+    geometry = _geometria_lobulada(n_points=60)
+    scale = config.signal.position_scale_to_meters
+    n_rows = len(geometry)
+    lap = pd.DataFrame(
+        {
+            "GP": "Lobulos",
+            "SampleInLap": geometry["SampleInLap"],
+            "Speed": [200.0] * n_rows,
+            "Throttle": [100.0] * n_rows,
+            "RPM": [11000.0] * n_rows,
+            "Brake": [0] * n_rows,
+            "DRS": [0] * n_rows,
+            "nGear": [7] * n_rows,
+            "X": geometry["X_ref_m"] / scale,
+            "Y": geometry["Y_ref_m"] / scale,
+            "Distance": geometry["SampleInLap"] * 10.0,
+        }
+    )
+
+    base = construir_datos_base_vuelta(lap, geometry)
+
+    assert "X_ref_m" not in base.columns
+    assert "Y_ref_m" not in base.columns
+    np.testing.assert_allclose(
+        base["Curvature"].to_numpy(),
+        geometry["Curvature"].to_numpy()[: len(base)],
+        rtol=1e-6,
+    )

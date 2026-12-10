@@ -97,6 +97,7 @@ def _dataset_fisico_multi_gp(
                         "quality_kinematic_inconsistent": np.zeros(
                             filas_por_vuelta, dtype=int
                         ),
+                        "quality_speed_spike": np.zeros(filas_por_vuelta, dtype=int),
                         "quality_is_clean": np.ones(filas_por_vuelta, dtype=int),
                     }
                 )

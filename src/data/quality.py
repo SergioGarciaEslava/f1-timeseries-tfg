@@ -1,4 +1,4 @@
-"""Marcado de calidad de la telemetria (huecos, sentinelas, cinematica)."""
+"""Marcado de calidad de la telemetria (huecos, sentinelas, cinematica, picos)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ COLUMNAS_CALIDAD_DATOS = [
     "quality_throttle_sentinel",
     "quality_raw_gap",
     "quality_kinematic_inconsistent",
+    "quality_speed_spike",
     "quality_is_clean",
 ]
 
@@ -36,7 +37,7 @@ def marcar_calidad_telemetria_vuelta(
     grid_step_meters: float | None = None,
     horizon_meters: float | None = None,
 ) -> pd.DataFrame:
-    """Anade las cuatro columnas de calidad de datos a la telemetria de una vuelta."""
+    """Anade las columnas de `COLUMNAS_CALIDAD_DATOS` a la telemetria de una vuelta."""
     marcada = lap_data.copy()
 
     if "Throttle" in marcada.columns:
@@ -63,6 +64,11 @@ def marcar_calidad_telemetria_vuelta(
     marcada["quality_kinematic_inconsistent"] = _calcular_inconsistencia_cinematica(
         marcada,
         target_column=target_column,
+        grid_step_meters=grid_step_meters,
+        horizon_meters=horizon_meters,
+    )
+    marcada["quality_speed_spike"] = _calcular_pico_velocidad(
+        marcada,
         grid_step_meters=grid_step_meters,
         horizon_meters=horizon_meters,
     )
@@ -122,6 +128,35 @@ def _calcular_inconsistencia_cinematica(
     )
     inconsistent = (next_speed_values < 0) | (speed_now < 0)
     return inconsistent.astype("int8")
+
+
+def _calcular_pico_velocidad(
+    lap_data: pd.DataFrame,
+    grid_step_meters: float,
+    horizon_meters: float,
+) -> pd.Series:
+    """Marca picos de velocidad fisicamente imposibles y las muestras cuyo target cae en ellos.
+
+    Usa `Acceleration` si existe; si no, la deriva con Torricelli causal desde
+    `Speed`. La marca se propaga a la muestra `horizon_steps` atras porque su
+    `y_speed_next` es precisamente la velocidad corrupta.
+    """
+    if "Acceleration" in lap_data.columns:
+        acceleration = pd.to_numeric(lap_data["Acceleration"], errors="coerce")
+    elif "Speed" in lap_data.columns:
+        speed_mps = pd.to_numeric(lap_data["Speed"], errors="coerce") / 3.6
+        acceleration = (speed_mps**2 - speed_mps.shift(1) ** 2) / (
+            2.0 * grid_step_meters
+        )
+    else:
+        return pd.Series(np.int8(0), index=lap_data.index)
+
+    horizon_steps = max(1, int(round(horizon_meters / grid_step_meters)))
+    direct_spike = (acceleration > config.quality.max_valid_acceleration_mps2) | (
+        acceleration < config.quality.min_valid_acceleration_mps2
+    )
+    spike = direct_spike | direct_spike.shift(-horizon_steps, fill_value=False)
+    return spike.astype("int8")
 
 
 def filtrar_muestras_calidad_limpia(data: pd.DataFrame) -> pd.DataFrame:

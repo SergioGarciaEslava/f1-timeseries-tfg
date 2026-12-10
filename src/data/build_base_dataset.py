@@ -10,7 +10,10 @@ import pyarrow.parquet as pq
 
 from src.config import config
 from src.data._summary import escribir_resumen
-from src.data.circuit_geometry import construir_geometria_circuitos_desde_raw
+from src.data.circuit_geometry import (
+    construir_geometria_circuitos_desde_raw,
+    proyectar_geometria_a_vuelta,
+)
 from src.data.cleaning import normalizar_tipos_y_valores_faltantes
 from src.data.features import (
     anadir_columna_objetivo,
@@ -27,36 +30,26 @@ GC_INTERVAL_LAPS = 200
 
 
 def _unir_geometria_circuito(
-    lap_data: pd.DataFrame, circuit_geometry: pd.DataFrame | None
+    lap_data: pd.DataFrame,
+    circuit_geometry: pd.DataFrame | None,
+    kdtree_cache: dict | None = None,
 ) -> pd.DataFrame:
     """Anade curvatura y look-ahead del circuito a cada muestra de la vuelta."""
-    if (
-        circuit_geometry is None
-        or circuit_geometry.empty
-        or "GP" not in lap_data.columns
-    ):
-        return lap_data
-
-    geometry_columns = [
-        column
-        for column in circuit_geometry.columns
-        if column not in ("GP", "SampleInLap")
-    ]
-    merged = lap_data.merge(
-        circuit_geometry,
-        on=["GP", "SampleInLap"],
-        how="left",
+    return proyectar_geometria_a_vuelta(
+        lap_data, circuit_geometry, kdtree_cache=kdtree_cache
     )
-    merged[geometry_columns] = merged[geometry_columns].fillna(0.0)
-    return merged
 
 
 def construir_datos_base_vuelta(
-    lap_data: pd.DataFrame, circuit_geometry: pd.DataFrame | None = None
+    lap_data: pd.DataFrame,
+    circuit_geometry: pd.DataFrame | None = None,
+    kdtree_cache: dict | None = None,
 ) -> pd.DataFrame:
     """Construye target y variables derivadas para una vuelta."""
     lap_data_sorted = lap_data.sort_values("SampleInLap").copy()
-    lap_with_geometry = _unir_geometria_circuito(lap_data_sorted, circuit_geometry)
+    lap_with_geometry = _unir_geometria_circuito(
+        lap_data_sorted, circuit_geometry, kdtree_cache
+    )
 
     lap_with_physics = anadir_variables_fisicas(
         lap_with_geometry,
@@ -86,8 +79,10 @@ def procesar_archivo_raw(
     raw_file: Path,
     writer: EscritorParquetPorBloques,
     circuit_geometry: pd.DataFrame | None = None,
+    kdtree_cache: dict | None = None,
 ) -> tuple[int, int, int]:
     """Procesa un parquet raw y escribe las vueltas validas en el writer."""
+    kdtree_cache = {} if kdtree_cache is None else kdtree_cache
     processed_laps = 0
     skipped_target_nan = 0
     skipped_exception = 0
@@ -98,7 +93,9 @@ def procesar_archivo_raw(
             continue
 
         try:
-            processed_lap = construir_datos_base_vuelta(lap_data, circuit_geometry)
+            processed_lap = construir_datos_base_vuelta(
+                lap_data, circuit_geometry, kdtree_cache
+            )
         except Exception as error:
             print(f"  Vuelta {lap_uid} descartada ({error})")
             skipped_exception += 1
@@ -137,6 +134,8 @@ def construir_dataset_base() -> Path | None:
         print("Aviso: no se pudo construir la geometria de circuitos.")
 
     writer = EscritorParquetPorBloques(BASE_DATASET_FILE)
+    # Un cKDTree por GP compartido entre todos los raw de la fase 2.
+    kdtree_cache: dict = {}
     total_processed_laps = 0
     total_skipped_target_nan = 0
     total_skipped_exception = 0
@@ -145,7 +144,7 @@ def construir_dataset_base() -> Path | None:
         for raw_file in raw_files:
             print(f"Procesando raw file: {raw_file.name}")
             processed, skipped_nan, skipped_exception = procesar_archivo_raw(
-                raw_file, writer, circuit_geometry
+                raw_file, writer, circuit_geometry, kdtree_cache
             )
             total_processed_laps += processed
             total_skipped_target_nan += skipped_nan

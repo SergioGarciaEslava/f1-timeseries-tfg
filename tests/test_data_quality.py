@@ -60,7 +60,10 @@ def test_marcar_calidad_detecta_sentinela_y_velocidad_negativa_sin_tiempos():
 
     assert marcada["quality_throttle_sentinel"].tolist() == [0, 1, 0, 0, 0, 0]
     assert marcada["quality_kinematic_inconsistent"].tolist() == [0, 0, 0, 0, 1, 0]
-    assert marcada["quality_is_clean"].tolist() == [1, 0, 1, 1, 0, 1]
+    # La recuperacion -1 -> 100 km/h en 10 m (+38.6 m/s^2) es un pico imposible:
+    # se marca la fila 5 y su origen de horizonte (fila 0).
+    assert marcada["quality_speed_spike"].tolist() == [1, 0, 0, 0, 0, 1]
+    assert marcada["quality_is_clean"].tolist() == [0, 0, 1, 1, 0, 0]
     for column in COLUMNAS_CALIDAD_DATOS:
         assert str(marcada[column].dtype) == "int8"
 
@@ -147,6 +150,7 @@ def _crear_tabla_entrenamiento() -> pd.DataFrame:
             "quality_throttle_sentinel": [0, 0],
             "quality_raw_gap": [0, 0],
             "quality_kinematic_inconsistent": [0, 0],
+            "quality_speed_spike": [0, 0],
             "quality_is_clean": [1, 1],
         }
     )
@@ -266,3 +270,74 @@ def test_obtener_columnas_entrenamiento_conserva_sample_in_lap_para_metadatos(
     x_train, _, _, _, test_info = preparar_variables(train_data, train_data)
     assert "SampleInLap" not in x_train.columns
     assert "SampleInLap" in test_info.columns
+
+
+def _marcar_con_aceleracion(acceleration: list[float]) -> pd.DataFrame:
+    n_rows = len(acceleration)
+    lap_data = pd.DataFrame(
+        {
+            "Speed": [150.0] * n_rows,
+            "Acceleration": acceleration,
+            config.train.target_column: [0.0] * n_rows,
+        }
+    )
+    return marcar_calidad_telemetria_vuelta(
+        lap_data,
+        target_column=config.train.target_column,
+        grid_step_meters=10.0,
+        horizon_meters=50.0,
+    )
+
+
+def test_pico_velocidad_positivo_marca_muestra_y_su_origen_de_horizonte():
+    acceleration = [0.0] * 12
+    acceleration[8] = 30.0  # > 25 m/s^2
+
+    marcada = _marcar_con_aceleracion(acceleration)
+
+    # Pico directo en 8 y propagado a 8 - horizon_steps (5 muestras = 50 m).
+    expected = [0] * 12
+    expected[8] = 1
+    expected[3] = 1
+    assert marcada["quality_speed_spike"].tolist() == expected
+    assert marcada["quality_is_clean"].tolist() == [1 - flag for flag in expected]
+    assert str(marcada["quality_speed_spike"].dtype) == "int8"
+
+
+def test_pico_velocidad_negativo_bajo_limite_de_frenada():
+    acceleration = [0.0] * 8
+    acceleration[2] = -75.0  # < -70 m/s^2
+
+    marcada = _marcar_con_aceleracion(acceleration)
+
+    # Sin muestra 5 pasos atras (indice negativo): solo se marca el pico directo.
+    assert marcada["quality_speed_spike"].tolist() == [0, 0, 1, 0, 0, 0, 0, 0]
+
+
+def test_frenada_fuerte_normal_no_se_marca_como_pico():
+    marcada = _marcar_con_aceleracion([0.0, -35.0, -35.0, -35.0, 0.0, 0.0, 0.0])
+
+    assert marcada["quality_speed_spike"].tolist() == [0] * 7
+    assert marcada["quality_is_clean"].tolist() == [1] * 7
+
+
+def test_pico_velocidad_se_calcula_desde_speed_sin_columna_aceleracion():
+    # Pico de un paquete de OpenF1: 176 -> 311 -> 155 km/h sobre malla de 10 m.
+    speeds = [176.0] * 7 + [311.0, 155.0] + [155.0] * 3
+    lap_data = pd.DataFrame(
+        {
+            "Speed": speeds,
+            config.train.target_column: [0.0] * len(speeds),
+        }
+    )
+
+    marcada = marcar_calidad_telemetria_vuelta(
+        lap_data,
+        target_column=config.train.target_column,
+        grid_step_meters=10.0,
+        horizon_meters=50.0,
+    )
+
+    flags = marcada["quality_speed_spike"].tolist()
+    # Subida (+253 m/s^2) en 7 y caida (-280 m/s^2) en 8, mas sus origenes 2 y 3.
+    assert [idx for idx, flag in enumerate(flags) if flag] == [2, 3, 7, 8]
