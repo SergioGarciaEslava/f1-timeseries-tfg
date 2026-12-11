@@ -10,6 +10,8 @@ from src.config import config
 COLUMNAS_CALIDAD_DATOS = [
     "quality_throttle_sentinel",
     "quality_raw_gap",
+    "quality_position_stale",
+    "quality_car_data_frozen",
     "quality_kinematic_inconsistent",
     "quality_speed_spike",
     "quality_is_clean",
@@ -48,11 +50,7 @@ def marcar_calidad_telemetria_vuelta(
     else:
         marcada["quality_throttle_sentinel"] = np.int8(0)
 
-    if "quality_raw_gap" in marcada.columns:
-        raw_gap = pd.to_numeric(marcada["quality_raw_gap"], errors="coerce")
-        marcada["quality_raw_gap"] = raw_gap.fillna(0).gt(0).astype("int8")
-    else:
-        marcada["quality_raw_gap"] = np.int8(0)
+    marcada["quality_raw_gap"] = _flag_heredado(marcada, "quality_raw_gap")
 
     target_column = target_column or config.train.target_column
     grid_step_meters = (
@@ -61,6 +59,14 @@ def marcar_calidad_telemetria_vuelta(
     horizon_meters = (
         config.signal.horizon_meters if horizon_meters is None else horizon_meters
     )
+    horizon_steps = max(1, int(round(horizon_meters / grid_step_meters)))
+
+    marcada["quality_position_stale"] = _calcular_posicion_obsoleta(marcada)
+    # El target de i - horizon_steps se calcula con la velocidad congelada en i.
+    frozen = _flag_heredado(marcada, "quality_car_data_frozen").astype(bool)
+    marcada["quality_car_data_frozen"] = (
+        frozen | frozen.shift(-horizon_steps, fill_value=False)
+    ).astype("int8")
     marcada["quality_kinematic_inconsistent"] = _calcular_inconsistencia_cinematica(
         marcada,
         target_column=target_column,
@@ -77,6 +83,32 @@ def marcar_calidad_telemetria_vuelta(
         (marcada[COLUMNAS_CALIDAD_DATOS[:-1]] == 0).all(axis=1).astype("int8")
     )
     return marcada
+
+
+def _flag_heredado(lap_data: pd.DataFrame, column: str) -> pd.Series:
+    """Normaliza a int8 un flag heredado del remuestreo (0 si no existe)."""
+    if column not in lap_data.columns:
+        return pd.Series(np.int8(0), index=lap_data.index)
+    values = pd.to_numeric(lap_data[column], errors="coerce")
+    return values.fillna(0).gt(0).astype("int8")
+
+
+def _calcular_posicion_obsoleta(lap_data: pd.DataFrame) -> pd.Series:
+    """Marca muestras sin (X, Y) valido o con posicion congelada en movimiento."""
+    stale = _flag_heredado(lap_data, "quality_position_stale").astype(bool)
+    if not {"X", "Y"}.issubset(lap_data.columns):
+        return stale.astype("int8")
+
+    x = pd.to_numeric(lap_data["X"], errors="coerce")
+    y = pd.to_numeric(lap_data["Y"], errors="coerce")
+    stale |= x.isna() | y.isna()
+    if "Speed" in lap_data.columns:
+        speed = pd.to_numeric(lap_data["Speed"], errors="coerce")
+        frozen_position = (np.hypot(x.diff(), y.diff()) < 1e-3) & (
+            speed > config.quality.min_speed_for_frozen_position_kmh
+        )
+        stale |= frozen_position
+    return stale.astype("int8")
 
 
 def _calcular_inconsistencia_cinematica(
@@ -138,8 +170,12 @@ def _calcular_pico_velocidad(
     """Marca picos de velocidad fisicamente imposibles y las muestras cuyo target cae en ellos.
 
     Usa `Acceleration` si existe; si no, la deriva con Torricelli causal desde
-    `Speed`. La marca se propaga a la muestra `horizon_steps` atras porque su
-    `y_speed_next` es precisamente la velocidad corrupta.
+    `Speed`. Un pico directo es una aceleracion fuera de
+    [`min_valid_acceleration_mps2`, `max_valid_acceleration_mps2`] o una
+    deceleracion fuerte con gas a fondo y sin freno. La zona del pico se dilata
+    `speed_spike_shoulder_samples` muestras (hombros de la interpolacion a 10 m)
+    y se propaga `horizon_steps` atras porque su `y_speed_next` es la velocidad
+    corrupta.
     """
     if "Acceleration" in lap_data.columns:
         acceleration = pd.to_numeric(lap_data["Acceleration"], errors="coerce")
@@ -151,11 +187,26 @@ def _calcular_pico_velocidad(
     else:
         return pd.Series(np.int8(0), index=lap_data.index)
 
-    horizon_steps = max(1, int(round(horizon_meters / grid_step_meters)))
-    direct_spike = (acceleration > config.quality.max_valid_acceleration_mps2) | (
-        acceleration < config.quality.min_valid_acceleration_mps2
+    quality = config.quality
+    direct_spike = (acceleration > quality.max_valid_acceleration_mps2) | (
+        acceleration < quality.min_valid_acceleration_mps2
     )
-    spike = direct_spike | direct_spike.shift(-horizon_steps, fill_value=False)
+    if {"Throttle", "Brake"}.issubset(lap_data.columns):
+        throttle = pd.to_numeric(lap_data["Throttle"], errors="coerce")
+        brake = pd.to_numeric(lap_data["Brake"], errors="coerce")
+        direct_spike |= (
+            (acceleration < quality.max_full_throttle_decel_mps2)
+            & (throttle >= quality.full_throttle_threshold)
+            & (brake == 0)
+        )
+
+    spike_zone = direct_spike.copy()
+    for offset in range(1, quality.speed_spike_shoulder_samples + 1):
+        spike_zone |= direct_spike.shift(offset, fill_value=False)
+        spike_zone |= direct_spike.shift(-offset, fill_value=False)
+
+    horizon_steps = max(1, int(round(horizon_meters / grid_step_meters)))
+    spike = spike_zone | spike_zone.shift(-horizon_steps, fill_value=False)
     return spike.astype("int8")
 
 

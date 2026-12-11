@@ -71,6 +71,8 @@ def _crear_tabla_con_calidad() -> pd.DataFrame:
             "Speed": [100.0, 110.0, 120.0],
             "quality_throttle_sentinel": [0, 1, 0],
             "quality_raw_gap": [0, 0, 1],
+            "quality_position_stale": [0, 0, 0],
+            "quality_car_data_frozen": [0, 0, 0],
             "quality_kinematic_inconsistent": [0, 0, 0],
             "quality_speed_spike": [0, 0, 0],
             "quality_is_clean": [1, 0, 0],

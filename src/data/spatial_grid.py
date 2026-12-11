@@ -33,6 +33,8 @@ TELEMETRY_COLUMNS = [
     "X",
     "Y",
     "quality_raw_gap",
+    "quality_position_stale",
+    "quality_car_data_frozen",
     "SampleInLap",
 ]
 
@@ -83,41 +85,169 @@ def _serie_temporal_normalizada(series: pd.Series) -> pd.Series:
     return series
 
 
+def _segundos_absolutos(series: pd.Series) -> pd.Series:
+    """Convierte Date/Time/numerico a segundos float comparables entre tablas."""
+    normalized = _serie_temporal_normalizada(series)
+    if pd.api.types.is_datetime64_any_dtype(normalized):
+        return (normalized - pd.Timestamp(0)).dt.total_seconds()
+    if pd.api.types.is_timedelta64_dtype(normalized):
+        return normalized.dt.total_seconds()
+    return pd.to_numeric(normalized, errors="coerce").astype(float)
+
+
+def _anadir_posicion_vacia(car_data: pd.DataFrame) -> pd.DataFrame:
+    """Anade X, Y como NaN: sin /location valido no se fabrica ninguna posicion."""
+    sin_posicion = car_data.copy()
+    for column in POSITION_CHANNELS:
+        if column not in sin_posicion.columns:
+            sin_posicion[column] = np.nan
+    return sin_posicion
+
+
 def _unir_posicion(
     car_data: pd.DataFrame, position_data: pd.DataFrame | None
 ) -> pd.DataFrame:
-    """Anade X, Y de position_data a car_data por vecino temporal mas cercano."""
-    if position_data is None or position_data.empty:
+    """Anade X, Y de /location a cada paquete de car_data sin congelar posiciones.
+
+    Cada paquete toma la interpolacion lineal en el tiempo entre la posicion
+    previa y la siguiente (un `merge_asof` "nearest" repetiria la misma
+    coordenada en paquetes consecutivos y crearia escalones congelados). Si el
+    paquete cae dentro de un hueco de /location mayor que
+    `config.quality.max_position_gap_seconds`, o a mas de esa distancia
+    temporal de la primera/ultima posicion, `X` e `Y` quedan `NaN`.
+    """
+    if position_data is None:
         return car_data
 
-    position_columns = [
-        col
-        for col in POSITION_CHANNELS
-        if col in position_data and col not in car_data.columns
-    ]
+    position_columns = [col for col in POSITION_CHANNELS if col not in car_data]
     if not position_columns:
         return car_data
+    if position_data.empty or not set(position_columns).issubset(position_data):
+        return _anadir_posicion_vacia(car_data)
 
     merge_column = _columna_temporal_compatible(car_data, position_data)
     if merge_column is None:
-        return car_data
+        return _anadir_posicion_vacia(car_data)
 
     left = car_data.copy()
-    right = position_data[[merge_column, *position_columns]].copy()
-    left["_merge_ts"] = _serie_temporal_normalizada(left[merge_column])
-    right["_merge_ts"] = _serie_temporal_normalizada(right[merge_column])
-    left = left.dropna(subset=["_merge_ts"]).sort_values("_merge_ts", kind="mergesort")
-    right = right.dropna(subset=["_merge_ts"]).sort_values(
-        "_merge_ts", kind="mergesort"
+    left["_merge_s"] = _segundos_absolutos(left[merge_column])
+    left = left.dropna(subset=["_merge_s"]).sort_values("_merge_s", kind="mergesort")
+    right = pd.DataFrame({"_merge_s": _segundos_absolutos(position_data[merge_column])})
+    for column in position_columns:
+        right[column] = pd.to_numeric(position_data[column], errors="coerce")
+    right = (
+        right.dropna()
+        .sort_values("_merge_s", kind="mergesort")
+        .drop_duplicates(subset="_merge_s", keep="last")
     )
+    merged = left.drop(columns=["_merge_s"]).reset_index(drop=True)
+    if right.empty:
+        return _anadir_posicion_vacia(merged)
 
-    merged = pd.merge_asof(
-        left,
-        right[["_merge_ts", *position_columns]],
-        on="_merge_ts",
-        direction="nearest",
+    max_gap = float(config.quality.max_position_gap_seconds)
+    t_car = left["_merge_s"].to_numpy(dtype=float)
+    t_pos = right["_merge_s"].to_numpy(dtype=float)
+    idx_prev = np.searchsorted(t_pos, t_car, side="right") - 1
+    idx_next = np.searchsorted(t_pos, t_car, side="left")
+    has_prev = idx_prev >= 0
+    has_next = idx_next < len(t_pos)
+    idx_prev = np.clip(idx_prev, 0, len(t_pos) - 1)
+    idx_next = np.clip(idx_next, 0, len(t_pos) - 1)
+    t_prev = t_pos[idx_prev]
+    t_next = t_pos[idx_next]
+
+    span = np.where(has_prev & has_next, t_next - t_prev, np.inf)
+    weight = np.zeros_like(t_car)
+    interior = has_prev & has_next & (span > 0)
+    weight[interior] = (t_car[interior] - t_prev[interior]) / span[interior]
+    conditions = [
+        has_prev & has_next & (span <= max_gap),
+        ~has_prev & has_next & (t_next - t_car <= max_gap),
+        has_prev & ~has_next & (t_car - t_prev <= max_gap),
+    ]
+    for column in position_columns:
+        values = right[column].to_numpy(dtype=float)
+        previous_value = values[idx_prev]
+        next_value = values[idx_next]
+        interpolated = previous_value + weight * (next_value - previous_value)
+        merged[column] = np.select(
+            conditions, [interpolated, next_value, previous_value], default=np.nan
+        )
+    return merged
+
+
+def _intervalos_de_rachas(
+    mask: np.ndarray, distances: np.ndarray
+) -> list[tuple[float, float]]:
+    """Intervalos abiertos de distancia influidos por cada racha marcada.
+
+    La interpolacion a la malla mezcla cada muestra marcada con sus vecinas, asi
+    que el intervalo va de la muestra previa a la siguiente de la racha
+    (`-inf`/`inf` si la racha toca un extremo).
+    """
+    intervals: list[tuple[float, float]] = []
+    flagged = np.flatnonzero(mask)
+    if flagged.size == 0:
+        return intervals
+    breaks = np.flatnonzero(np.diff(flagged) > 1)
+    starts = np.concatenate([[flagged[0]], flagged[breaks + 1]])
+    ends = np.concatenate([flagged[breaks], [flagged[-1]]])
+    for start, end in zip(starts, ends):
+        window = distances[max(start - 1, 0) : end + 2]
+        low = float(window.min()) if start > 0 else -np.inf
+        high = float(window.max()) if end + 1 < len(distances) else np.inf
+        intervals.append((low, high))
+    return intervals
+
+
+def _detectar_intervalos_car_data_congelado(
+    car_data: pd.DataFrame,
+) -> list[tuple[float, float]]:
+    """Intervalos de distancia con paquetes de /car_data congelados o repetidos.
+
+    Sobre el crudo ordenado por timestamp marca dos patrones del feed:
+    rachas de `min_frozen_car_data_samples` paquetes con `Speed`, `RPM` y
+    `nGear` identicos en movimiento, y paquetes aislados con `RPM` identico al
+    previo pero un salto brusco de `Speed` (picos de un paquete).
+    """
+    if not {"Speed", "RPM", "Distance"}.issubset(car_data.columns):
+        return []
+
+    ordered = car_data.copy()
+    timestamp_column = _columna_temporal_valida(ordered, min_valid=2)
+    if timestamp_column is not None:
+        ordered["_frozen_ts"] = _serie_temporal_normalizada(ordered[timestamp_column])
+        ordered = ordered.dropna(subset=["_frozen_ts"]).sort_values(
+            "_frozen_ts", kind="mergesort"
+        )
+    ordered = ordered.reset_index(drop=True)
+    if len(ordered) < 2:
+        return []
+
+    quality = config.quality
+    speed = pd.to_numeric(ordered["Speed"], errors="coerce")
+    rpm = pd.to_numeric(ordered["RPM"], errors="coerce")
+    same_rpm = rpm.eq(rpm.shift(1))
+    flagged = same_rpm & (speed.diff().abs() >= quality.min_frozen_rpm_speed_jump_kmh)
+
+    if "nGear" in ordered.columns:
+        gear = pd.to_numeric(ordered["nGear"], errors="coerce")
+        repeated = (
+            same_rpm
+            & speed.eq(speed.shift(1))
+            & gear.eq(gear.shift(1))
+            & (speed > quality.min_speed_for_frozen_car_data_kmh)
+        )
+        # Cada racha empieza en un paquete no repetido: repeticiones + 1 = paquetes identicos.
+        run_id = (~repeated).cumsum()
+        repeats_in_run = repeated.groupby(run_id).transform("sum")
+        flagged |= repeated & (
+            repeats_in_run + 1 >= quality.min_frozen_car_data_samples
+        )
+
+    return _intervalos_de_rachas(
+        flagged.to_numpy(dtype=bool), ordered["Distance"].to_numpy(dtype=float)
     )
-    return merged.drop(columns=["_merge_ts"])
 
 
 def _detectar_intervalos_hueco(
@@ -220,8 +350,8 @@ def _interpolar_continuas(
     s_grid: np.ndarray,
     elapsed_raw: np.ndarray,
 ) -> None:
-    """Interpola canales continuos y de posicion con np.interp sobre la malla espacial."""
-    for column in (*CONTINUOUS_CHANNELS, *POSITION_CHANNELS):
+    """Interpola canales continuos con np.interp sobre la malla espacial."""
+    for column in CONTINUOUS_CHANNELS:
         if column not in ordered.columns:
             continue
         values = pd.to_numeric(ordered[column], errors="coerce").to_numpy(dtype=float)
@@ -235,6 +365,39 @@ def _interpolar_continuas(
         if elapsed_interpolated is not None
         else np.zeros(len(s_grid), dtype=float)
     )
+
+
+def _interpolar_posicion(
+    telemetry: pd.DataFrame,
+    ordered: pd.DataFrame,
+    d_raw: np.ndarray,
+    s_grid: np.ndarray,
+) -> np.ndarray:
+    """Interpola X, Y sin rellenar huecos y devuelve `quality_position_stale`.
+
+    `np.interp` haria clamping fuera del rango valido y uniria linealmente los
+    extremos de un hueco: esas muestras de la malla quedan con `X, Y = NaN`.
+    """
+    stale = np.zeros(len(s_grid), dtype=np.int8)
+    if not set(POSITION_CHANNELS).issubset(ordered.columns):
+        return stale
+
+    xy = (
+        ordered[POSITION_CHANNELS]
+        .apply(pd.to_numeric, errors="coerce")
+        .to_numpy(dtype=float)
+    )
+    valid = np.isfinite(xy).all(axis=1)
+    stale = _marcar_intervalos_abiertos_en_malla(
+        s_grid, _intervalos_de_rachas(~valid, d_raw)
+    )
+    for position, column in enumerate(POSITION_CHANNELS):
+        values = np.full(len(s_grid), np.nan)
+        if valid.any():
+            values = np.interp(s_grid, d_raw[valid], xy[valid, position])
+        values[stale == 1] = np.nan
+        telemetry[column] = values
+    return stale
 
 
 def _interpolar_discretas(
@@ -266,6 +429,15 @@ def _marcar_huecos_en_malla(
     flags = np.zeros(len(s_grid), dtype=np.int8)
     for low, high in gap_intervals:
         flags[(s_grid >= low) & (s_grid <= high)] = 1
+    return flags
+
+
+def _marcar_intervalos_abiertos_en_malla(
+    s_grid: np.ndarray, intervals: list[tuple[float, float]]
+) -> np.ndarray:
+    flags = np.zeros(len(s_grid), dtype=np.int8)
+    for low, high in intervals:
+        flags[(s_grid > low) & (s_grid < high)] = 1
     return flags
 
 
@@ -342,6 +514,7 @@ def remuestrear_vuelta_en_malla_espacial(
         return pd.DataFrame()
 
     gap_intervals = _detectar_intervalos_hueco(raw, max_gap)
+    frozen_intervals = _detectar_intervalos_car_data_congelado(raw)
     raw = _unir_posicion(raw, position_data)
     raw = _ordenar_y_limpiar_distancia(raw)
     if len(raw) < 2:
@@ -360,8 +533,13 @@ def remuestrear_vuelta_en_malla_espacial(
         }
     )
     _interpolar_continuas(telemetry, raw, d_raw, s_grid, elapsed_raw)
+    position_stale = _interpolar_posicion(telemetry, raw, d_raw, s_grid)
     _interpolar_discretas(telemetry, raw, d_raw, s_grid)
     telemetry["quality_raw_gap"] = _marcar_huecos_en_malla(s_grid, gap_intervals)
+    telemetry["quality_position_stale"] = position_stale
+    telemetry["quality_car_data_frozen"] = _marcar_intervalos_abiertos_en_malla(
+        s_grid, frozen_intervals
+    )
     telemetry["DeltaTime"] = (
         pd.Series(telemetry[ELAPSED_TIME_COLUMN]).diff().fillna(0.0).to_numpy()
     )

@@ -61,9 +61,9 @@ def test_marcar_calidad_detecta_sentinela_y_velocidad_negativa_sin_tiempos():
     assert marcada["quality_throttle_sentinel"].tolist() == [0, 1, 0, 0, 0, 0]
     assert marcada["quality_kinematic_inconsistent"].tolist() == [0, 0, 0, 0, 1, 0]
     # La recuperacion -1 -> 100 km/h en 10 m (+38.6 m/s^2) es un pico imposible:
-    # se marca la fila 5 y su origen de horizonte (fila 0).
-    assert marcada["quality_speed_spike"].tolist() == [1, 0, 0, 0, 0, 1]
-    assert marcada["quality_is_clean"].tolist() == [0, 0, 1, 1, 0, 0]
+    # se marca la fila 5, sus hombros (3-4) y el origen de horizonte (fila 0).
+    assert marcada["quality_speed_spike"].tolist() == [1, 0, 0, 1, 1, 1]
+    assert marcada["quality_is_clean"].tolist() == [0, 0, 1, 0, 0, 0]
     for column in COLUMNAS_CALIDAD_DATOS:
         assert str(marcada[column].dtype) == "int8"
 
@@ -149,6 +149,8 @@ def _crear_tabla_entrenamiento() -> pd.DataFrame:
             "Speed": [100.0, 110.0],
             "quality_throttle_sentinel": [0, 0],
             "quality_raw_gap": [0, 0],
+            "quality_position_stale": [0, 0],
+            "quality_car_data_frozen": [0, 0],
             "quality_kinematic_inconsistent": [0, 0],
             "quality_speed_spike": [0, 0],
             "quality_is_clean": [1, 1],
@@ -295,10 +297,9 @@ def test_pico_velocidad_positivo_marca_muestra_y_su_origen_de_horizonte():
 
     marcada = _marcar_con_aceleracion(acceleration)
 
-    # Pico directo en 8 y propagado a 8 - horizon_steps (5 muestras = 50 m).
-    expected = [0] * 12
-    expected[8] = 1
-    expected[3] = 1
+    # Zona del pico 6-10 (8 +- 2 hombros) y sus origenes de horizonte 1-5
+    # (5 muestras = 50 m atras).
+    expected = [0] + [1] * 10 + [0]
     assert marcada["quality_speed_spike"].tolist() == expected
     assert marcada["quality_is_clean"].tolist() == [1 - flag for flag in expected]
     assert str(marcada["quality_speed_spike"].dtype) == "int8"
@@ -306,12 +307,12 @@ def test_pico_velocidad_positivo_marca_muestra_y_su_origen_de_horizonte():
 
 def test_pico_velocidad_negativo_bajo_limite_de_frenada():
     acceleration = [0.0] * 8
-    acceleration[2] = -75.0  # < -70 m/s^2
+    acceleration[2] = -75.0  # < -65 m/s^2
 
     marcada = _marcar_con_aceleracion(acceleration)
 
-    # Sin muestra 5 pasos atras (indice negativo): solo se marca el pico directo.
-    assert marcada["quality_speed_spike"].tolist() == [0, 0, 1, 0, 0, 0, 0, 0]
+    # Sin muestras 5 pasos atras (indices negativos): solo la zona 0-4 del pico.
+    assert marcada["quality_speed_spike"].tolist() == [1, 1, 1, 1, 1, 0, 0, 0]
 
 
 def test_frenada_fuerte_normal_no_se_marca_como_pico():
@@ -339,5 +340,86 @@ def test_pico_velocidad_se_calcula_desde_speed_sin_columna_aceleracion():
     )
 
     flags = marcada["quality_speed_spike"].tolist()
-    # Subida (+253 m/s^2) en 7 y caida (-280 m/s^2) en 8, mas sus origenes 2 y 3.
-    assert [idx for idx, flag in enumerate(flags) if flag] == [2, 3, 7, 8]
+    # Subida (+253 m/s^2) en 7 y caida (-280 m/s^2) en 8: zona 5-10 con hombros
+    # y sus origenes de horizonte 0-5.
+    assert [idx for idx, flag in enumerate(flags) if flag] == list(range(11))
+
+
+def _marcar_con_pedales(
+    acceleration: list[float], throttle: float, brake: int
+) -> pd.DataFrame:
+    n_rows = len(acceleration)
+    lap_data = pd.DataFrame(
+        {
+            "Speed": [150.0] * n_rows,
+            "Acceleration": acceleration,
+            "Throttle": [throttle] * n_rows,
+            "Brake": [brake] * n_rows,
+            config.train.target_column: [0.0] * n_rows,
+        }
+    )
+    return marcar_calidad_telemetria_vuelta(
+        lap_data,
+        target_column=config.train.target_column,
+        grid_step_meters=10.0,
+        horizon_meters=50.0,
+    )
+
+
+def test_deceleracion_con_gas_a_fondo_marca_hombros_y_origen_de_horizonte():
+    acceleration = [0.0] * 16
+    acceleration[10] = -54.0  # dentro de [-65, 25] pero imposible a gas completo
+
+    marcada = _marcar_con_pedales(acceleration, throttle=100.0, brake=0)
+
+    flags = marcada["quality_speed_spike"].tolist()
+    # Zona 8-12 (hombros +-2) y origenes de horizonte 3-7 (5 muestras atras).
+    assert [idx for idx, flag in enumerate(flags) if flag] == list(range(3, 13))
+    assert marcada["quality_is_clean"].tolist() == [1 - flag for flag in flags]
+
+
+def test_frenada_f1_real_de_menos_54_6_queda_limpia():
+    # Patron BOR vuelta 5: -54.6 m/s^2 con freno pisado y sin gas.
+    acceleration = [0.0] * 4 + [-54.6] * 3 + [0.0] * 9
+
+    marcada = _marcar_con_pedales(acceleration, throttle=0.0, brake=1)
+
+    assert marcada["quality_speed_spike"].tolist() == [0] * 16
+    assert marcada["quality_is_clean"].tolist() == [1] * 16
+
+
+def test_car_data_congelado_heredado_se_propaga_al_origen_de_horizonte():
+    frozen = [0] * 12
+    frozen[8] = 1
+    lap_data = pd.DataFrame(
+        {
+            "Speed": [150.0] * 12,
+            "quality_car_data_frozen": frozen,
+            config.train.target_column: [0.0] * 12,
+        }
+    )
+
+    marcada = marcar_calidad_telemetria_vuelta(
+        lap_data, grid_step_meters=10.0, horizon_meters=50.0
+    )
+
+    flags = marcada["quality_car_data_frozen"].tolist()
+    assert [idx for idx, flag in enumerate(flags) if flag] == [3, 8]
+    assert str(marcada["quality_car_data_frozen"].dtype) == "int8"
+    assert marcada["quality_is_clean"].tolist() == [1 - flag for flag in flags]
+
+
+def test_posicion_ausente_o_congelada_marca_obsoleta():
+    lap_data = pd.DataFrame(
+        {
+            "Speed": [150.0, 150.0, 150.0, 150.0, 10.0, 10.0],
+            "X": [0.0, 10.0, 10.0, np.nan, 50.0, 50.0],
+            "Y": [0.0, 10.0, 10.0, 30.0, 50.0, 50.0],
+            config.train.target_column: [0.0] * 6,
+        }
+    )
+
+    marcada = marcar_calidad_telemetria_vuelta(lap_data)
+
+    # Fila 2 congelada a 150 km/h, fila 3 sin X; fila 5 repite XY a 10 km/h (parado).
+    assert marcada["quality_position_stale"].tolist() == [0, 0, 1, 1, 0, 0]

@@ -25,6 +25,8 @@ def es_vuelta_limpia(lap_row: pd.Series, clean_track_status: str) -> bool:
     return is_accurate and has_no_pit and is_not_deleted and has_green_flag
 
 
+POSITION_COLUMNS = ["X", "Y"]
+
 WEATHER_COLUMNS = [
     "Time",
     "AirTemp",
@@ -83,15 +85,17 @@ def normalizar_serie_binaria(series: pd.Series) -> pd.Series:
 
 
 def normalizar_tipos_y_valores_faltantes(data: pd.DataFrame) -> pd.DataFrame:
-    """Normaliza por dtype en lugar de globalmente: ffill solo en senales continuas, fillna(0) en discretas."""
+    """Normaliza por dtype en lugar de globalmente: ffill solo en senales continuas, fillna(0) en discretas.
+
+    `X` e `Y` conservan `NaN`: rellenarlas congelaria la posicion o fabricaria
+    un `(0, 0)` en los tramos sin /location (ver `quality_position_stale`).
+    """
     normalized_data = data.copy()
 
     continuous_signals = [
         "Speed",
         "RPM",
         "Throttle",
-        "X",
-        "Y",
         "Distance",
         "Acceleration",
         "AngleChange",
@@ -116,6 +120,7 @@ def normalizar_tipos_y_valores_faltantes(data: pd.DataFrame) -> pd.DataFrame:
         )
 
     numeric_columns = normalized_data.select_dtypes(include=["number"]).columns
+    numeric_columns = numeric_columns.difference(POSITION_COLUMNS, sort=False)
     if len(numeric_columns) > 0:
         normalized_data[numeric_columns] = normalized_data[numeric_columns].fillna(0)
 

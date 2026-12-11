@@ -94,6 +94,10 @@ def _dataset_fisico_multi_gp(
                             filas_por_vuelta, dtype=int
                         ),
                         "quality_raw_gap": np.zeros(filas_por_vuelta, dtype=int),
+                        "quality_position_stale": np.zeros(filas_por_vuelta, dtype=int),
+                        "quality_car_data_frozen": np.zeros(
+                            filas_por_vuelta, dtype=int
+                        ),
                         "quality_kinematic_inconsistent": np.zeros(
                             filas_por_vuelta, dtype=int
                         ),

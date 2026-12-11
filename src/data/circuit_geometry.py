@@ -31,6 +31,8 @@ GEOMETRY_COLUMNS = [
     "DistanceToNextCorner",
 ]
 RAW_GEOMETRY_COLUMNS = ["GP", "SampleInLap", "X", "Y"]
+# Banderas que invalidan una posicion para construir la centerline.
+POSITION_QUALITY_COLUMNS = ("quality_raw_gap", "quality_position_stale")
 # Coordenadas de referencia: se persisten en la tabla pero nunca se unen a la vuelta.
 REFERENCE_COLUMNS = ("GP", "SampleInLap", "X_ref_m", "Y_ref_m")
 PROJECTION_NEIGHBOURS = 8
@@ -46,6 +48,15 @@ def _seleccionar_muestras_limpias(laps_df: pd.DataFrame) -> pd.DataFrame:
         clean_group = group[group["quality_is_clean"] == 1]
         selected_frames.append(clean_group if not clean_group.empty else group)
     return pd.concat(selected_frames, ignore_index=True)
+
+
+def _descartar_posiciones_invalidas(laps_df: pd.DataFrame) -> pd.DataFrame:
+    """Quita filas sin (X, Y) o marcadas con hueco bruto/posicion obsoleta."""
+    valid = laps_df.dropna(subset=["X", "Y"])
+    for column in POSITION_QUALITY_COLUMNS:
+        if column in valid.columns:
+            valid = valid[valid[column] == 0]
+    return valid
 
 
 def _ventana_savgol(smoothing_window: int, n_samples: int) -> int | None:
@@ -88,7 +99,7 @@ def construir_linea_central_circuito(
         else config.signal.centerline_smoothing_window
     )
 
-    selected = _seleccionar_muestras_limpias(laps_df).dropna(subset=["X", "Y"])
+    selected = _descartar_posiciones_invalidas(_seleccionar_muestras_limpias(laps_df))
     central = (
         selected.groupby(["GP", "SampleInLap"], as_index=False)[["X", "Y"]]
         .median()
@@ -260,15 +271,14 @@ def construir_geometria_circuitos_desde_raw(
         schema_names = pq.ParquetFile(raw_file).schema.names
         available_columns = [
             column
-            for column in [*RAW_GEOMETRY_COLUMNS, "quality_raw_gap"]
+            for column in [*RAW_GEOMETRY_COLUMNS, *POSITION_QUALITY_COLUMNS]
             if column in schema_names
         ]
         if not set(RAW_GEOMETRY_COLUMNS).issubset(available_columns):
             continue
 
         raw_data = pd.read_parquet(raw_file, columns=available_columns)
-        if "quality_raw_gap" in raw_data.columns:
-            raw_data = raw_data[raw_data["quality_raw_gap"] == 0]
+        raw_data = _descartar_posiciones_invalidas(raw_data)
         lap_frames.append(raw_data[RAW_GEOMETRY_COLUMNS])
 
     if not lap_frames:
@@ -323,6 +333,31 @@ def _proyectar_muestras_a_centerline(
     return reference_samples[chosen]
 
 
+def _mascara_posicion_proyectable(
+    lap_data: pd.DataFrame, lap_xy_m: np.ndarray
+) -> np.ndarray:
+    """Filas con (X, Y) finito, no obsoleto y no congelado en movimiento.
+
+    Una posicion congelada se proyectaria siempre al mismo punto de la
+    centerline; esas filas usan su propio `SampleInLap`.
+    """
+    projectable = np.isfinite(lap_xy_m).all(axis=1)
+    if "quality_position_stale" in lap_data.columns:
+        stale = pd.to_numeric(lap_data["quality_position_stale"], errors="coerce")
+        projectable &= stale.fillna(0).to_numpy() == 0
+    if "Speed" in lap_data.columns:
+        # Mismo criterio que quality_position_stale: (X, Y) en unidades crudas.
+        raw_xy = lap_data[["X", "Y"]].to_numpy(dtype=float)
+        speed = pd.to_numeric(lap_data["Speed"], errors="coerce").to_numpy(dtype=float)
+        step = np.full(len(raw_xy), np.inf)
+        step[1:] = np.hypot(*np.diff(raw_xy, axis=0).T)
+        frozen = (step < 1e-3) & (
+            speed > config.quality.min_speed_for_frozen_position_kmh
+        )
+        projectable &= ~frozen
+    return projectable
+
+
 def proyectar_geometria_a_vuelta(
     lap_data: pd.DataFrame,
     circuit_geometry: pd.DataFrame | None,
@@ -374,7 +409,7 @@ def proyectar_geometria_a_vuelta(
     matched_samples = matched_samples.to_numpy(dtype=float).copy()
     if can_project:
         lap_xy_m = lap_data[["X", "Y"]].to_numpy(dtype=float) * scale
-        has_position = np.isfinite(lap_xy_m).all(axis=1)
+        has_position = _mascara_posicion_proyectable(lap_data, lap_xy_m)
         gp_values = lap_data["GP"].to_numpy()
         for gp in pd.unique(gp_values):
             rows = np.flatnonzero((gp_values == gp) & has_position)

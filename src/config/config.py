@@ -148,8 +148,25 @@ class DataQualityConfig:
     # Limites fisicos de aceleracion longitudinal en F1: por encima de ~2.55 G
     # (traccion) o por debajo de ~-7.1 G (frenada) la muestra es un pico corrupto
     # del feed (p. ej. 176 -> 311 -> 155 km/h en un paquete de OpenF1).
+    # El suelo de -65 m/s^2 queda por debajo de las frenadas F1 reales mas
+    # fuertes observadas (~-55 m/s^2, p. ej. BOR vuelta 5).
     max_valid_acceleration_mps2: float = 25.0
-    min_valid_acceleration_mps2: float = -70.0
+    min_valid_acceleration_mps2: float = -65.0
+    # Deceleracion imposible con gas a fondo y sin freno: el coche no puede
+    # perder mas de 20 m/s^2 con Throttle >= 80 y Brake == 0.
+    max_full_throttle_decel_mps2: float = -20.0
+    full_throttle_threshold: float = 80.0
+    # Hombros de interpolacion a 10 m alrededor de un pico crudo de un paquete.
+    speed_spike_shoulder_samples: int = 2
+    # /location: hueco maximo tolerado antes de dejar (X, Y) como NaN.
+    max_position_gap_seconds: float = 1.0
+    # (X, Y) identico entre muestras a mas de esta velocidad = posicion congelada.
+    min_speed_for_frozen_position_kmh: float = 30.0
+    # /car_data congelado: rachas de paquetes con Speed, RPM y nGear identicos.
+    min_frozen_car_data_samples: int = 3
+    min_speed_for_frozen_car_data_kmh: float = 5.0
+    # Paquete aislado con RPM identico al previo y salto de Speed >= 20 km/h.
+    min_frozen_rpm_speed_jump_kmh: float = 20.0
     filter_train_on_clean_quality: bool = True
     filter_test_on_clean_quality: bool = True
 

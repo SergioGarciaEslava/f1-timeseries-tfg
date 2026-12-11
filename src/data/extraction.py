@@ -44,6 +44,8 @@ _TIPOS_SALIDA = {
     "Brake": "int8",
     "nGear": "int8",
     "quality_raw_gap": "int8",
+    "quality_position_stale": "int8",
+    "quality_car_data_frozen": "int8",
     "DRS": "int16",
     "SampleInLap": "int32",
     "Year": "int64",

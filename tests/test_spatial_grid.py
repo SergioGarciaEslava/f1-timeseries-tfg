@@ -1,7 +1,12 @@
 import numpy as np
 import pandas as pd
 
-from src.data.cleaning import unir_meteorologia_en_vuelta
+from src.config import config
+from src.data.cleaning import (
+    normalizar_tipos_y_valores_faltantes,
+    unir_meteorologia_en_vuelta,
+)
+from src.data.quality import marcar_calidad_telemetria_vuelta
 from src.data.spatial_grid import remuestrear_vuelta_en_malla_espacial
 
 
@@ -247,3 +252,138 @@ def test_nan_aislados_en_continuas_y_brake_boolean_nullable():
     )
     assert telemetry["Brake"].tolist() == [0, 1, 0, 0]
     assert str(telemetry["Brake"].dtype) == "int8"
+
+
+def _vuelta_a_40_mps(n_packets: int = 31) -> pd.DataFrame:
+    """Paquetes de /car_data cada 0.25 s a 144 km/h (10 m por paquete)."""
+    times = np.arange(n_packets) * 0.25
+    return pd.DataFrame(
+        {
+            "Time": _tiempos_segundos(times.tolist()),
+            "Distance": 40.0 * times,
+            "Speed": [144.0] * n_packets,
+            "RPM": 11000.0 + 10.0 * np.arange(n_packets),
+            "nGear": [7] * n_packets,
+            "Throttle": [100.0] * n_packets,
+        }
+    )
+
+
+def _location_desfasada(max_time: float = 7.6) -> pd.DataFrame:
+    """/location a ~3.7 Hz desfasada de /car_data; X = Distance, Y = -Distance."""
+    times = np.arange(0.1, max_time, 0.27)
+    return pd.DataFrame(
+        {"Time": _tiempos_segundos(times.tolist()), "X": 40 * times, "Y": -40 * times}
+    )
+
+
+def test_location_se_interpola_en_el_tiempo_sin_escalones_congelados():
+    telemetry = remuestrear_vuelta_en_malla_espacial(
+        _vuelta_a_40_mps(), _location_desfasada()
+    )
+
+    # Dentro del rango de /location (0.1 s - 7.39 s) no hay extrapolacion.
+    covered = telemetry["Distance"].between(10.0, 290.0)
+    np.testing.assert_allclose(
+        telemetry.loc[covered, "X"], telemetry.loc[covered, "Distance"]
+    )
+    np.testing.assert_allclose(
+        telemetry.loc[covered, "Y"], -telemetry.loc[covered, "Distance"]
+    )
+    assert telemetry["quality_position_stale"].sum() == 0
+    assert telemetry["quality_car_data_frozen"].sum() == 0
+
+
+def test_corte_de_location_a_mitad_de_vuelta_deja_xy_nan_y_marca_obsoleta():
+    # Caso Monaco 2026: /location deja de emitir en t = 2.8 s (Distance 112 m).
+    location = _location_desfasada()
+    location = location[location["Time"] <= pd.Timedelta(seconds=3.0)]
+
+    telemetry = remuestrear_vuelta_en_malla_espacial(_vuelta_a_40_mps(), location)
+
+    # Hasta 1 s despues de la ultima posicion se conserva la mas cercana; despues NaN.
+    after_cut = telemetry["Distance"] >= 160.0
+    assert telemetry.loc[after_cut, ["X", "Y"]].isna().all().all()
+    assert telemetry.loc[after_cut, "quality_position_stale"].eq(1).all()
+    assert telemetry.loc[~after_cut, "quality_position_stale"].eq(0).all()
+    assert str(telemetry["quality_position_stale"].dtype) == "int8"
+
+    lap = telemetry.assign(**{config.train.target_column: 0.0})
+    marcada = marcar_calidad_telemetria_vuelta(lap)
+    # La posicion retenida (X congelada a 144 km/h) tambien es obsoleta.
+    stale = marcada.set_index("Distance")["quality_position_stale"]
+    assert stale.loc[130.0:].eq(1).all()
+    assert stale.loc[:110.0].eq(0).all()
+
+    normalized = normalizar_tipos_y_valores_faltantes(marcada)
+    assert normalized.loc[after_cut, ["X", "Y"]].isna().all().all()
+    assert not (normalized[["X", "Y"]] == 0.0).all(axis=1).any()
+
+
+def test_hueco_de_location_mayor_de_1s_no_une_los_extremos():
+    location = _location_desfasada()
+    location = location[
+        (location["Time"] <= pd.Timedelta(seconds=2.0))
+        | (location["Time"] >= pd.Timedelta(seconds=3.5))
+    ]
+
+    telemetry = remuestrear_vuelta_en_malla_espacial(_vuelta_a_40_mps(), location)
+
+    by_distance = telemetry.set_index("Distance")
+    in_gap = by_distance.loc[80.0:140.0]
+    assert in_gap[["X", "Y"]].isna().all().all()
+    assert in_gap["quality_position_stale"].eq(1).all()
+    outside = by_distance.drop(index=in_gap.index)
+    assert outside["quality_position_stale"].eq(0).all()
+    assert outside["X"].notna().all()
+
+
+def test_car_data_congelado_racha_y_paquete_aislado_marcan_la_malla():
+    car_data = _vuelta_a_40_mps()
+    # Racha de 3 paquetes identicos (10, 11, 12) en Speed, RPM y nGear.
+    car_data.loc[[11, 12], "RPM"] = car_data.loc[10, "RPM"]
+    # Pico de un paquete con RPM duplicado: 144 -> 180 km/h en el paquete 20.
+    car_data.loc[20, "Speed"] = 180.0
+    car_data.loc[20, "RPM"] = car_data.loc[19, "RPM"]
+
+    telemetry = remuestrear_vuelta_en_malla_espacial(car_data)
+
+    flagged = telemetry.loc[telemetry["quality_car_data_frozen"] == 1, "Distance"]
+    assert flagged.tolist() == [110.0, 120.0, 200.0]
+    assert str(telemetry["quality_car_data_frozen"].dtype) == "int8"
+
+
+def test_coche_parado_y_racha_corta_no_se_marcan_como_congelados():
+    car_data = _vuelta_a_40_mps(n_packets=12)
+    # Solo 2 paquetes identicos: por debajo de min_frozen_car_data_samples.
+    car_data.loc[5, "RPM"] = car_data.loc[4, "RPM"]
+    parado = pd.DataFrame(
+        {
+            "Time": _tiempos_segundos((3.0 + 0.25 * np.arange(1, 9)).tolist()),
+            "Distance": [car_data["Distance"].iloc[-1]] * 8,
+            "Speed": [0.0] * 8,
+            "RPM": [4000.0] * 8,
+            "nGear": [0] * 8,
+            "Throttle": [0.0] * 8,
+        }
+    )
+
+    telemetry = remuestrear_vuelta_en_malla_espacial(
+        pd.concat([car_data, parado], ignore_index=True)
+    )
+
+    assert telemetry["quality_car_data_frozen"].eq(0).all()
+
+
+def test_sin_rpm_ngear_ni_location_las_banderas_nuevas_degradan_a_cero():
+    car_data, _ = _car_data_continua()
+    car_data = car_data.drop(columns=["RPM"]).assign(
+        X=car_data["Distance"], Y=car_data["Distance"]
+    )
+
+    telemetry = remuestrear_vuelta_en_malla_espacial(car_data)
+
+    for column in ("quality_position_stale", "quality_car_data_frozen"):
+        assert telemetry[column].eq(0).all()
+        assert str(telemetry[column].dtype) == "int8"
+    assert telemetry["X"].notna().all()

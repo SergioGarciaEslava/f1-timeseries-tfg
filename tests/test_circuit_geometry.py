@@ -304,3 +304,39 @@ def test_construir_datos_base_vuelta_no_persiste_coordenadas_de_referencia():
         geometry["Curvature"].to_numpy()[: len(base)],
         rtol=1e-6,
     )
+
+
+def test_proyeccion_excluye_posiciones_obsoletas_y_congeladas():
+    geometry = _geometria_lobulada()
+    geometry = geometry.assign(Marker=geometry["SampleInLap"].astype(float))
+    n_points = len(geometry)
+    scale = config.signal.position_scale_to_meters
+    true_index = np.arange(n_points)
+    x_raw = geometry["X_ref_m"].to_numpy() / scale
+    y_raw = geometry["Y_ref_m"].to_numpy() / scale
+    stale = np.zeros(n_points, dtype="int8")
+    # /location cortado: filas 20-29 marcadas y clavadas en el punto 20.
+    stale[20:30] = 1
+    x_raw[20:30], y_raw[20:30] = x_raw[20], y_raw[20]
+    # Posicion congelada sin bandera: filas 50-59 repiten el punto 50 a 200 km/h.
+    x_raw[50:60], y_raw[50:60] = x_raw[50], y_raw[50]
+    lap = pd.DataFrame(
+        {
+            "GP": "Lobulos",
+            "SampleInLap": (true_index + 5) % n_points,
+            "X": x_raw,
+            "Y": y_raw,
+            "Speed": 200.0,
+            "quality_position_stale": stale,
+        }
+    )
+
+    marker = proyectar_geometria_a_vuelta(lap, geometry)["Marker"].to_numpy()
+
+    blocked = np.r_[20:30, 51:60]
+    np.testing.assert_array_equal(
+        marker[blocked], lap["SampleInLap"].to_numpy()[blocked]
+    )
+    assert not np.isin(marker[blocked], [20.0, 50.0]).any()
+    projected_rows = np.setdiff1d(true_index, blocked)
+    np.testing.assert_array_equal(marker[projected_rows], true_index[projected_rows])
